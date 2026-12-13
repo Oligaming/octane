@@ -1,7 +1,8 @@
 {
+  "id": "./",
   "name": "Octane — Prix Carburants & Trajets",
   "short_name": "Octane",
-  "description": "Prix des carburants en direct (prix-carburants.gouv.fr) et optimiseur de meilleure station sur votre trajet.",
+  "description": "Prix des carburants en direct (prix-carburants.gouv.fr), horaires, tendances et optimiseur de meilleure station sur votre trajet.",
   "lang": "fr-FR",
   "start_url": "./",
   "scope": "./",
@@ -15,19 +16,32 @@
       "src": "./icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "./icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "./icons/icon-1024.png",
-      "sizes": "1024x1024",
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any"
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Stations autour",
+      "short_name": "Autour",
+      "url": "./"
     }
   ]
 }

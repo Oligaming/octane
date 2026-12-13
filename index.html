@@ -2,9 +2,15 @@
 <html lang="fr" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Octane — Prix Carburants &amp; Trajets en Direct</title>
-  <meta name="description" content="Prix des carburants en direct (prix-carburants.gouv.fr) et optimiseur de meilleure station sur votre trajet avec réglage du détour max.">
+  <meta name="description" content="Prix des carburants en direct (prix-carburants.gouv.fr), horaires, tendances 30 jours et optimiseur de meilleure station sur votre trajet avec détour routier réel IGN.">
+
+  <!-- Open Graph / Partage -->
+  <meta property="og:title" content="Octane — Prix Carburants &amp; Trajets en Direct">
+  <meta property="og:description" content="Le plein juste, sur votre route. Prix officiels en direct, détour routier réel IGN et carte interactive.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="./icons/icon-512.png">
 
   <!-- PWA iOS & Android -->
   <link rel="manifest" href="./manifest.webmanifest">
@@ -16,14 +22,22 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
 
-  <!-- Leaflet Interactive Map -->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <!-- Anti-flash thème clair / système avant peinture (B19) -->
+  <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem('octane_pwa_settings_v1');
+        var pref = raw ? JSON.parse(raw).theme : 'dark';
+        var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        var m = document.getElementById('metaThemeColor');
+        if (m) m.setAttribute('content', dark ? '#0B0F14' : '#F3F6FA');
+      } catch (_) {}
+    })();
+  </script>
 
-  <!-- Fonts & Styles -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@700;800&display=swap" rel="stylesheet">
+  <!-- Polices locales & Styles (100% autonome, zéro requête externe) -->
+  <link rel="preload" href="./fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./css/styles.css">
 </head>
 <body>
@@ -32,78 +46,92 @@
     <header class="top-bar">
       <div class="top-bar-row">
         <div class="brand-cluster">
-          <img src="./icons/icon-192.png" alt="Octane" class="brand-logo">
+          <svg class="brand-logo" width="36" height="36" viewBox="0 0 64 64" aria-hidden="true">
+            <rect width="64" height="64" rx="16" fill="#0B0F14"/>
+            <path d="M32 10C23 21 16 30 16 40a16 16 0 0 0 32 0c0-10-7-19-16-30z" fill="#FF6B1A"/>
+            <path d="M25 46c2-6 12-7 13-14 1-5-5-8-6-13" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round"/>
+            <circle cx="35" cy="34" r="4.8" fill="#00E599" stroke="#0B0F14" stroke-width="2.2"/>
+          </svg>
           <div>
             <div class="brand-title-row">
               <span class="brand-name">OCTANE</span>
               <span id="liveDot" class="live-dot syncing" title="État du flux"></span>
             </div>
-            <div id="syncStatusText" class="brand-sub">Connexion prix-carburants.gouv.fr…</div>
+            <div id="syncStatusText" class="brand-sub" aria-live="polite">Connexion prix-carburants.gouv.fr…</div>
           </div>
         </div>
         <div class="top-actions">
-          <button id="btnInstallPwa" class="icon-btn hidden" title="Installer l'app" aria-label="Installer l'application">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <button type="button" id="btnInstallPwa" class="icon-btn hidden" title="Installer l'app" aria-label="Installer l'application">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           </button>
-          <button id="btnRefresh" class="icon-btn" title="Actualiser en direct" aria-label="Actualiser les prix">
-            <svg id="refreshIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          <button type="button" id="btnRefresh" class="icon-btn" title="Actualiser en direct" aria-label="Actualiser les prix">
+            <svg id="refreshIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </button>
         </div>
       </div>
 
       <!-- Global Fuel Ribbon (synced across Around / Route / Map) -->
-      <div id="fuelRibbon" class="fuel-ribbon" role="tablist" aria-label="Motorisation"></div>
+      <div id="fuelRibbon" class="fuel-ribbon chip-row" data-row-key="fuelRibbon" role="tablist" aria-label="Motorisation"></div>
 
-      <!-- Sync Warning Banner -->
-      <div id="syncBanner" class="sync-banner hidden">
+      <!-- Sync / Update Banner -->
+      <div id="syncBanner" class="sync-banner hidden" role="status">
         <span id="syncBannerText"></span>
-        <button id="btnCloseBanner" class="banner-close" aria-label="Fermer">✕</button>
+        <div style="display:flex;align-items:center;gap:6px">
+          <button type="button" id="btnBannerAction" class="chip active hidden" style="padding:4px 9px"></button>
+          <button type="button" id="btnCloseBanner" class="banner-close" aria-label="Fermer la bannière">✕</button>
+        </div>
       </div>
     </header>
 
     <!-- Main Tab Views -->
     <main class="main-content">
-      <section id="view-around" class="tab-view active"></section>
-      <section id="view-route" class="tab-view"></section>
-      <section id="view-map" class="tab-view map-view">
+      <section id="view-around" class="tab-view active" role="tabpanel" aria-label="Stations autour"></section>
+      <section id="view-route" class="tab-view" role="tabpanel" aria-label="Optimiseur de trajet"></section>
+      <section id="view-map" class="tab-view map-view" role="tabpanel" aria-label="Carte interactive">
         <div id="leafletMap" class="leaflet-host"></div>
-        <div id="mapModeBar" class="map-mode-bar"></div>
-        <button id="btnMapRecenter" class="map-fab" title="Recentrer" aria-label="Recentrer la carte">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>
+        <div id="mapModeBar" class="map-mode-bar" role="group" aria-label="Mode de la carte"></div>
+        <button type="button" id="btnSearchMapArea" class="map-search-area-btn hidden">🔍 Rechercher dans cette zone</button>
+        <button type="button" id="btnMapRecenter" class="map-fab" title="Recentrer" aria-label="Recentrer la carte">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>
         </button>
+        <div id="mapLegend" class="map-legend" aria-hidden="true">
+          <span><i class="leg-dot win"></i>Optimal</span>
+          <span><i class="leg-dot good"></i>Bas</span>
+          <span><i class="leg-dot exp"></i>Élevé</span>
+        </div>
         <div id="mapFloatingCard" class="map-floating-card hidden"></div>
       </section>
-      <section id="view-vehicle" class="tab-view"></section>
+      <section id="view-vehicle" class="tab-view" role="tabpanel" aria-label="Véhicule et réglages"></section>
     </main>
 
     <!-- Bottom Navigation Bar -->
-    <nav class="bottom-nav" aria-label="Navigation principale">
-      <button class="nav-item active" data-tab="around">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 22V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/><path d="M15 11h2a2 2 0 0 1 2 2v4a2 2 0 0 0 4 0V9l-3-3"/><rect x="6" y="7" width="6" height="5" rx="1"/><line x1="2" y1="22" x2="16" y2="22"/></svg>
+    <nav class="bottom-nav" role="tablist" aria-label="Navigation principale">
+      <button type="button" role="tab" aria-selected="true" aria-controls="view-around" class="nav-item active" data-tab="around">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 22V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/><path d="M15 11h2a2 2 0 0 1 2 2v4a2 2 0 0 0 4 0V9l-3-3"/><rect x="6" y="7" width="6" height="5" rx="1"/><line x1="2" y1="22" x2="16" y2="22"/></svg>
         <span>Autour</span>
       </button>
-      <button class="nav-item" data-tab="route">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
+      <button type="button" role="tab" aria-selected="false" aria-controls="view-route" class="nav-item" data-tab="route">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
         <span>Trajet</span>
       </button>
-      <button class="nav-item" data-tab="map">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+      <button type="button" role="tab" aria-selected="false" aria-controls="view-map" class="nav-item" data-tab="map">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
         <span>Carte</span>
       </button>
-      <button class="nav-item" data-tab="vehicle">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>
+      <button type="button" role="tab" aria-selected="false" aria-controls="view-vehicle" class="nav-item" data-tab="vehicle">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>
         <span>Véhicule</span>
       </button>
     </nav>
   </div>
 
   <!-- Station Detail Bottom Sheet Modal -->
-  <div id="detailOverlay" class="sheet-overlay hidden" role="dialog" aria-modal="true">
+  <div id="detailOverlay" class="sheet-overlay hidden" role="dialog" aria-modal="true" aria-label="Détails de la station">
     <div id="detailSheet" class="bottom-sheet"></div>
   </div>
 
   <!-- Toast feedback -->
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script type="module" src="./js/app.js"></script>
 </body>
