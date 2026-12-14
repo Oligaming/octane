@@ -62,5 +62,5 @@ node --test tests/engine.test.mjs
 ## Sources & Licences
 - **Code source** : Licence [MIT](./LICENSE).
 - **Prix & horaires carburants** : `data.economie.gouv.fr` / `prix-carburants.gouv.fr` (Licence Ouverte Etalab 2.0) & agrégations historiques OpenDataSoft (`prix-des-carburants-j-1`).
-- **Cartographie & enseignes** : © contributeurs OpenStreetMap (ODbL), Plan IGN Géoplateforme & Esri.
+- **Cartographie & enseignes** : © contributeurs OpenStreetMap (ODbL) & Esri (World Dark Gray Canvas).
 - **Géocodage & itinéraires** : IGN Géoplateforme (`data.geopf.fr`) & Base Adresse Nationale.

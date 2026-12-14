@@ -15,6 +15,7 @@ import {
 import { encodeServicesMask, decodeServicesMask, SERVICE_FILTER_BY_ID } from '../js/services.js';
 import { parseCompactHours, evaluateOpenStatus } from '../js/hours.js';
 import { parseBrandTsv, resolveBrand, parseShortages, normalizeGouvRecords } from '../js/normalizer.js';
+import { ICON_PATHS, icon } from '../js/icons.js';
 
 test('Formatters.splitTotem & savings avoid -0,00 €', () => {
   assert.deepEqual(Formatters.splitTotem(1.789), { major: '1,78', tenth: '9' });
@@ -255,4 +256,15 @@ test('findNearbyStations, computeNationalStats & analyzeDetourBreakEven', () => 
   const be = analyzeDetourBreakEven(5, 50, 6.5, 1.80);
   assert.ok(be.roundTripKm > 10);
   assert.ok(be.breakEvenCents > 2);
+});
+
+test('Icons.Rounded catalog renders valid inline SVGs for all Kotlin icons', () => {
+  const keys = Object.keys(ICON_PATHS);
+  assert.ok(keys.length >= 25);
+  for (const k of keys) {
+    const svg = icon(k, 20);
+    assert.ok(svg.startsWith('<svg class="md-icon" width="20" height="20"'));
+    assert.ok(svg.includes('<path d="') && svg.endsWith('"/></svg>'));
+  }
+  assert.equal(icon('nonExistentIcon'), '');
 });
