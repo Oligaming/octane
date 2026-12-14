@@ -302,20 +302,24 @@ async function bootstrap() {
     };
   }
 
-  // Enregistrement Service Worker avec notification douce de mise à jour (O18)
+  // Enregistrement Service Worker sans cache HTTP sur sw.js + rechargement atomique à l'activation
+  /** @type {ServiceWorkerRegistration | null} */
+  let swRegistration = null;
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').then((reg) => {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+      swRegistration = reg;
+      reg.update().catch(() => {});
       if (reg.waiting) {
-        state.swUpdateReg = reg;
-        renderHeader();
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
       }
       reg.addEventListener('updatefound', () => {
         const installing = reg.installing;
         if (!installing) return;
         installing.addEventListener('statechange', () => {
-          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-            state.swUpdateReg = reg;
-            renderHeader();
+          if (installing.state === 'installed' && reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
           }
         });
       });
@@ -323,13 +327,13 @@ async function bootstrap() {
 
     let refreshingSw = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (refreshingSw) return;
+      if (!hadController || refreshingSw) return;
       refreshingSw = true;
       window.location.reload();
     });
   }
 
-  // A9 + B22 : Rafraîchissement périodique du libellé "Maj il y a X min" + auto-sync au retour dans l'app
+  // Rafraîchissement périodique du libellé "Maj il y a X min" + auto-sync & vérif SW au retour dans l'app
   setInterval(() => {
     renderStatusTextOnly();
     if (document.visibilityState === 'visible' && state.syncMeta && (Date.now() - state.syncMeta.lastSyncMs) >= 10 * 60000) {
@@ -340,6 +344,7 @@ async function bootstrap() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       renderStatusTextOnly();
+      swRegistration?.update().catch(() => {});
       if (!state.syncMeta || (Date.now() - state.syncMeta.lastSyncMs) >= 10 * 60000) {
         syncLiveStations(false);
       }

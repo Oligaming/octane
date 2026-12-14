@@ -10,9 +10,9 @@ import {
 } from './engine.js';
 import { SERVICE_FILTER_BY_ID } from './services.js';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.2.1';
 export const THEME_NAME = 'asphalte';
-export const SW_CACHE_VERSION = 'octane-pwa-v5';
+export const SW_CACHE_VERSION = 'octane-pwa-v6';
 export const SETTINGS_KEY = 'octane_pwa_settings_v1';
 
 const VALID_GPS_APPS = new Set(['auto', 'gmaps', 'waze', 'apple']);

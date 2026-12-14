@@ -1,4 +1,4 @@
-const CACHE_NAME = 'octane-pwa-v5';
+const CACHE_NAME = 'octane-pwa-v6';
 
 const APP_SHELL = [
   './',
@@ -36,7 +36,19 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
+    caches.open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          APP_SHELL.map((url) =>
+            // Contourne le cache HTTP max-age=600 de GitHub Pages pour garantir un lot 100% frais et atomique
+            fetch(new Request(url, { cache: 'reload' })).then((res) => {
+              if (!res.ok) throw new Error(`Échec pré-cache ${url} (${res.status})`);
+              return cache.put(url, res);
+            })
+          )
+        )
+      )
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -63,29 +75,21 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res && res.ok) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put('./index.html', clone));
-          }
-          return res;
-        })
-        .catch(() => caches.open(CACHE_NAME).then((c) => c.match('./index.html')))
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match('./index.html').then((cached) =>
+          cached || fetch(new Request('./index.html', { cache: 'no-cache' }))
+        )
+      )
     );
     return;
   }
 
+  // Sert la version atomique pré-cachée de CACHE_NAME (ignoreSearch supporte ?v=...)
   event.respondWith(
     caches.open(CACHE_NAME).then((cache) =>
-      cache.match(req).then((cached) => {
-        const networkFetch = fetch(req)
-          .then((res) => {
-            if (res && res.ok) cache.put(req, res.clone());
-            return res;
-          })
-          .catch(() => cached);
-        return cached || networkFetch;
+      cache.match(req, { ignoreSearch: true }).then((cached) => {
+        if (cached) return cached;
+        return fetch(req, { cache: 'no-cache' });
       })
     )
   );
