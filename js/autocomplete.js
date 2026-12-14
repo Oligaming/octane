@@ -3,6 +3,7 @@
 
 import { searchAddresses } from './api.js';
 import { esc } from './ui.js';
+import { icon } from './icons.js';
 
 /** @type {Set<() => void>} */
 const activeClosers = new Set();
@@ -83,8 +84,11 @@ export function attachAddressAutocomplete(cfg) {
       const isAct = idx === activeIdx;
       return `
         <button type="button" id="${optId}" role="option" aria-selected="${isAct}" class="suggestion-item ${isAct ? 'active' : ''}" data-sugg-idx="${idx}">
-          <span>${esc(s.label)}</span>
-          ${s.context ? `<span class="suggestion-ctx">${esc(s.context)}</span>` : ''}
+          <span style="color:var(--primary);display:inline-flex">${icon('place', 17)}</span>
+          <span class="suggestion-text">
+            <span>${esc(s.label)}</span>
+            ${s.context ? `<span class="suggestion-ctx">${esc(s.context)}</span>` : ''}
+          </span>
         </button>`;
     }).join('');
     listEl.classList.remove('hidden');

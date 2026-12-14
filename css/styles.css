@@ -1,4 +1,4 @@
-/* === Polices Locales Autonomes (O9) === */
+/* === Polices Locales Autonomes === */
 @font-face {
   font-family: 'Inter';
   font-style: normal;
@@ -25,9 +25,9 @@
   src: url('../fonts/jetbrains-mono-latin.woff2') format('woff2');
 }
 
-/* === Direction Artistique « Asphalt & Signal » — OCTANE PWA === */
+/* === Thème Unique « Asphalte » — OCTANE PWA === */
 :root,
-[data-theme="dark"] {
+[data-theme="asphalte"] {
   color-scheme: dark;
   --bg: #0B0F14;
   --surface: #131A23;
@@ -57,38 +57,6 @@
   --pin-bg: #182230;
   --pin-fg: #FFFFFF;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-}
-
-[data-theme="light"] {
-  color-scheme: light;
-  --bg: #F3F6FA;
-  --surface: #FFFFFF;
-  --elevated: #E7EEF6;
-  --border: #CBD5E1;
-  --text: #0F172A;
-  --muted: #475569;
-
-  --primary: #D94E00;
-  --primary-fg: #FFFFFF;
-  --primary-soft: #FFE7D6;
-
-  --mint: #008556;
-  --mint-fg: #FFFFFF;
-  --mint-soft: #D2FAEB;
-
-  --cobalt: #0277BD;
-  --cobalt-soft: #DDF2FD;
-
-  --alert: #C81E3E;
-  --alert-soft: rgba(200, 30, 62, 0.12);
-  --caution: #B45309;
-  --caution-soft: rgba(217, 119, 6, 0.14);
-
-  --totem-bg: #101722;
-  --totem-border: #2D3B4E;
-  --pin-bg: #FFFFFF;
-  --pin-fg: #0F172A;
-  --shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
 }
 
 * {
@@ -133,7 +101,13 @@ button, input, summary {
 
 .hidden { display: none !important; }
 
-/* App Shell (3.2 : repli 100vh avant 100dvh) */
+.md-icon {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+/* App Shell */
 .app-shell {
   display: flex;
   flex-direction: column;
@@ -175,11 +149,17 @@ button, input, summary {
   gap: 10px;
 }
 
-.brand-logo {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
+/* Logo d'en-tête identique à l'app Kotlin (carré arrondi sombre/orange + pompe LocalGasStation) */
+.brand-logo-box {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--primary-soft);
+  border: 1.2px solid rgba(255, 107, 26, 0.55);
+  color: var(--primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
@@ -319,9 +299,10 @@ button, input, summary {
   background: none;
   border: none;
   color: var(--muted);
-  font-size: 15px;
   cursor: pointer;
-  padding: 2px 4px;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
 }
 
 /* Main Content */
@@ -343,7 +324,7 @@ button, input, summary {
 .tab-view.active { display: block; }
 .tab-view.map-view { padding: 0; overflow: hidden; }
 
-/* Bottom Navigation */
+/* Bottom Navigation (style capsule Material 3 identique à l'app Kotlin) */
 .bottom-nav {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -362,7 +343,7 @@ button, input, summary {
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  padding: 6px 4px;
+  padding: 4px;
   border-radius: 12px;
   font-size: 11px;
   font-weight: 600;
@@ -370,9 +351,22 @@ button, input, summary {
   cursor: pointer;
 }
 
+.nav-icon-pill {
+  width: 56px;
+  height: 30px;
+  border-radius: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+}
+
 .nav-item.active {
   color: var(--primary);
+}
+.nav-item.active .nav-icon-pill {
   background: var(--primary-soft);
+  color: var(--primary);
 }
 
 /* Cards & Sections */
@@ -390,6 +384,17 @@ button, input, summary {
   cursor: pointer;
 }
 
+.section-head-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--primary);
+  margin-bottom: 4px;
+}
+.section-head-row .section-label {
+  margin-bottom: 0;
+}
+
 .section-label {
   font-size: 11px;
   font-weight: 800;
@@ -401,7 +406,7 @@ button, input, summary {
 
 .muted { color: var(--muted); font-size: 12px; }
 
-/* Inputs & Autocomplete (3.2 : 16px pour éviter le zoom forcé sur iOS Safari) */
+/* Inputs & Autocomplete */
 .input-wrap {
   position: relative;
   margin-bottom: 8px;
@@ -470,8 +475,8 @@ button, input, summary {
   font-size: 13.5px;
   cursor: pointer;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 9px;
 }
 .suggestion-item:last-child { border-bottom: none; }
 .suggestion-item:hover,
@@ -482,11 +487,18 @@ button, input, summary {
 .suggestion-item.active {
   border-left: 3px solid var(--primary);
 }
+.suggestion-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
 .suggestion-ctx { font-size: 11px; color: var(--muted); }
 
 /* Horizontal Chip Rows */
 .chip-row {
   display: flex;
+  align-items: center;
   gap: 6px;
   overflow-x: auto;
   padding-bottom: 4px;
@@ -494,6 +506,14 @@ button, input, summary {
   scrollbar-width: none;
 }
 .chip-row::-webkit-scrollbar { display: none; }
+
+.row-lead-icon {
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  margin-right: 2px;
+  flex-shrink: 0;
+}
 
 .chip-wrap {
   display: flex;
@@ -549,7 +569,6 @@ button, input, summary {
   border-radius: 8px;
   width: 24px;
   height: 28px;
-  font-size: 11px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -703,6 +722,14 @@ button, input, summary {
   font-size: 12px;
 }
 
+.station-meta-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  color: var(--muted);
+}
+
 .station-actions {
   display: flex;
   align-items: center;
@@ -713,7 +740,7 @@ button, input, summary {
 .mini-btn {
   border: none;
   background: var(--elevated);
-  color: var(--text);
+  color: var(--muted);
   width: 32px;
   height: 32px;
   border-radius: 10px;
@@ -724,9 +751,9 @@ button, input, summary {
   flex-shrink: 0;
 }
 .mini-btn.fav { color: var(--primary); }
-.mini-btn.go { color: var(--mint); }
+.mini-btn.go { color: var(--primary); }
 
-/* Skeletons (B6 / 3.2) */
+/* Skeletons */
 .skeleton-card { pointer-events: none; }
 .skel-box {
   background: linear-gradient(90deg, var(--elevated) 25%, var(--border) 50%, var(--elevated) 75%);
@@ -880,7 +907,7 @@ input[type="range"] {
 }
 .timeline-mid { color: var(--mint); font-weight: 700; text-align: center; }
 
-/* Map View (B15 : isolation du contexte d'empilement Leaflet) */
+/* Map View */
 .leaflet-host {
   width: 100%;
   height: 100%;
@@ -890,7 +917,6 @@ input[type="range"] {
   isolation: isolate;
 }
 
-/* Filtre appliqué uniquement si les tuiles CARTO basculent en secours sur OSM standard (O17) */
 .leaflet-host.osm-dark-fallback .leaflet-tile-pane {
   filter: invert(92%) hue-rotate(180deg) brightness(94%) contrast(92%) saturate(85%);
 }
@@ -930,6 +956,9 @@ input[type="range"] {
   font-family: inherit;
   cursor: pointer;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 .map-mode-btn.active {
   background: var(--primary);
@@ -953,6 +982,9 @@ input[type="range"] {
   box-shadow: var(--shadow);
   cursor: pointer;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .map-fab {
@@ -1014,7 +1046,6 @@ input[type="range"] {
   box-shadow: var(--shadow);
 }
 
-/* Marqueurs centrés exactement au pixel (fix B16) */
 .pin-zero-anchor {
   width: 0 !important;
   height: 0 !important;
@@ -1090,7 +1121,7 @@ input[type="range"] {
 .endpoint-pin.start { background: #00E599; color: #002114; }
 .endpoint-pin.end { background: #FF6B1A; color: #1A0800; }
 
-/* Vehicle, Trends & Settings */
+/* Vehicle, Trends, Versions & Settings */
 .motor-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -1188,6 +1219,29 @@ input[type="range"] {
 }
 .obs-row:last-child { border-bottom: none; }
 
+.version-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.version-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+}
+.version-row:last-child { border-bottom: none; }
+.version-key { color: var(--muted); }
+.version-val {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-weight: 700;
+  font-size: 11.5px;
+  color: var(--text);
+}
+
 /* Bottom Sheet Modal & Weekly Hours */
 .sheet-overlay {
   position: fixed;
@@ -1205,6 +1259,8 @@ input[type="range"] {
   max-height: 88vh;
   max-height: 88dvh;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
   background: var(--surface);
   border-top: 1px solid var(--border);
   border-radius: 24px 24px 0 0;
@@ -1291,7 +1347,6 @@ input[type="range"] {
   border-radius: 18px;
 }
 
-/* Accessibilité : respect de prefers-reduced-motion (3.2) */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

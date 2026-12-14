@@ -1,5 +1,5 @@
 // @ts-check
-// === Onglet 3 : CARTE INTERACTIVE (Lazy Leaflet Local O8, CARTO Natif Jour/Nuit O17, Clustering & Zone A11, Fix B7/B8/B9/B15/B16) ===
+// === Onglet 3 : CARTE INTERACTIVE (Thème Unique « Asphalte » Sombre + Icônes Icons.Rounded.*) ===
 
 import { Formatters, haversineKm, getAvailablePrice } from '../engine.js';
 import {
@@ -10,6 +10,7 @@ import {
 } from '../api.js';
 import { state, recomputeNearby } from '../state.js';
 import { openDetailSheet } from './sheet.js';
+import { icon } from '../icons.js';
 import {
   $,
   esc,
@@ -22,14 +23,9 @@ import {
 
 const DARK_BASE_URL = 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
 const DARK_LABELS_URL = 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}';
-const IGN_LIGHT_URL =
-  'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0' +
-  '&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png' +
-  '&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}';
 const OSM_FALLBACK_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const MAP_ATTRIBUTION =
-  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">contributeurs OpenStreetMap</a> ' +
-  '© <a href="https://geoservices.ign.fr/" target="_blank" rel="noopener">IGN</a> • Esri';
+  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">contributeurs OpenStreetMap</a> • Esri';
 
 /** @type {Promise<boolean> | null} */
 let leafletLoadPromise = null;
@@ -39,7 +35,6 @@ let leafletMap = null;
 let baseTileLayer = null;
 /** @type {any} */
 let labelTileLayer = null;
-let currentTileTheme = '';
 let usingOsmFallback = false;
 /** @type {any} */
 let overlayGroup = null;
@@ -56,7 +51,6 @@ export function initMapView(deps) {
 }
 
 /**
- * Charge Leaflet (CSS + JS) localement à la demande uniquement à l'ouverture de l'onglet Carte (O8).
  * @returns {Promise<boolean>}
  */
 function ensureLeafletLoaded() {
@@ -88,39 +82,19 @@ function ensureLeafletLoaded() {
   return leafletLoadPromise;
 }
 
-function activeThemeName() {
-  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-}
-
-function syncMapTileTheme() {
+function mountAsphalteTiles() {
   // @ts-ignore
   const L = window.L;
-  if (!leafletMap || !L) return;
-  const theme = activeThemeName();
+  if (!leafletMap || !L || baseTileLayer) return;
   const host = $('leafletMap');
-  if (host) host.classList.toggle('osm-dark-fallback', usingOsmFallback && theme === 'dark');
-
-  if (usingOsmFallback) {
-    if (labelTileLayer) {
-      leafletMap.removeLayer(labelTileLayer);
-      labelTileLayer = null;
-    }
-    return;
-  }
-  if (baseTileLayer && currentTileTheme === theme) return;
-
-  currentTileTheme = theme;
-  if (baseTileLayer) {
-    leafletMap.removeLayer(baseTileLayer);
-    baseTileLayer = null;
-  }
-  if (labelTileLayer) {
-    leafletMap.removeLayer(labelTileLayer);
-    labelTileLayer = null;
-  }
 
   let tileErrors = 0;
-  const onTileError = () => {
+  baseTileLayer = L.tileLayer(DARK_BASE_URL, {
+    maxNativeZoom: 16,
+    maxZoom: 19,
+    attribution: MAP_ATTRIBUTION
+  });
+  baseTileLayer.on('tileerror', () => {
     tileErrors++;
     if (!usingOsmFallback && tileErrors >= 4) {
       usingOsmFallback = true;
@@ -130,33 +104,16 @@ function syncMapTileTheme() {
       }
       if (baseTileLayer) leafletMap.removeLayer(baseTileLayer);
       baseTileLayer = L.tileLayer(OSM_FALLBACK_URL, { maxZoom: 19, attribution: MAP_ATTRIBUTION }).addTo(leafletMap);
-      if (host) host.classList.toggle('osm-dark-fallback', activeThemeName() === 'dark');
+      if (host) host.classList.add('osm-dark-fallback');
     }
-  };
+  });
+  baseTileLayer.addTo(leafletMap);
 
-  if (theme === 'dark') {
-    baseTileLayer = L.tileLayer(DARK_BASE_URL, {
-      maxNativeZoom: 16,
-      maxZoom: 19,
-      attribution: MAP_ATTRIBUTION
-    });
-    baseTileLayer.on('tileerror', onTileError);
-    baseTileLayer.addTo(leafletMap);
-
-    labelTileLayer = L.tileLayer(DARK_LABELS_URL, {
-      maxNativeZoom: 16,
-      maxZoom: 19,
-      pane: 'tilePane'
-    }).addTo(leafletMap);
-  } else {
-    baseTileLayer = L.tileLayer(IGN_LIGHT_URL, {
-      maxNativeZoom: 18,
-      maxZoom: 19,
-      attribution: MAP_ATTRIBUTION
-    });
-    baseTileLayer.on('tileerror', onTileError);
-    baseTileLayer.addTo(leafletMap);
-  }
+  labelTileLayer = L.tileLayer(DARK_LABELS_URL, {
+    maxNativeZoom: 16,
+    maxZoom: 19,
+    pane: 'tilePane'
+  }).addTo(leafletMap);
 }
 
 function ensureMapInitialized() {
@@ -167,11 +124,10 @@ function ensureMapInitialized() {
   if (!host) return;
 
   leafletMap = L.map('leafletMap', { zoomControl: false }).setView([state.center.lat, state.center.lon], 12);
-  syncMapTileTheme();
+  mountAsphalteTiles();
   overlayGroup = L.layerGroup().addTo(leafletMap);
   markersGroup = L.layerGroup().addTo(leafletMap);
 
-  // Clic sur le fond de carte -> ferme la carte flottante
   leafletMap.on('click', () => {
     if (state.mapFocusedStation) {
       state.mapFocusedStation = null;
@@ -180,7 +136,6 @@ function ensureMapInitialized() {
     }
   });
 
-  // Recalcule le clustering adaptatif au zoom et affiche "Rechercher dans cette zone" au déplacement (A11)
   leafletMap.on('zoomend', () => {
     if (state.tab === 'map') redrawMarkersOnly();
   });
@@ -209,10 +164,6 @@ function ensureMapInitialized() {
 /** @type {Array<{ station: any, price: number, cls: string, isWin: boolean }>} */
 let currentMarkerCandidates = [];
 
-/**
- * Dessine les marqueurs avec clustering adaptatif à faible zoom (A11), centrage CSS exact (B16)
- * et présence garantie de la station focalisée (B7).
- */
 function redrawMarkersOnly() {
   // @ts-ignore
   const L = window.L;
@@ -258,13 +209,13 @@ function redrawMarkersOnly() {
       }
       const cLat = sumLat / group.length;
       const cLon = sumLon / group.length;
-      const icon = L.divIcon({
+      const iconDiv = L.divIcon({
         className: 'pin-zero-anchor',
         html: `<div class="price-pin cluster">${group.length} • ${minP.toFixed(2).replace('.', ',')}</div>`,
         iconSize: [0, 0],
         iconAnchor: [0, 0]
       });
-      const marker = L.marker([cLat, cLon], { icon, zIndexOffset: 200 }).addTo(markersGroup);
+      const marker = L.marker([cLat, cLon], { icon: iconDiv, zIndexOffset: 200 }).addTo(markersGroup);
       marker.on('click', (/** @type {any} */ ev) => {
         L.DomEvent.stopPropagation(ev);
         leafletMap.setView([cLat, cLon], Math.min(15, zoom + 2));
@@ -285,14 +236,14 @@ function addSinglePriceMarker(station, price, cls, isWin, isFocused) {
   const L = window.L;
   const txt = `${isWin ? '★ ' : ''}${price.toFixed(3).replace('.', ',')}`;
   const focusCls = isFocused ? 'focused' : '';
-  const icon = L.divIcon({
+  const iconDiv = L.divIcon({
     className: 'pin-zero-anchor',
     html: `<div class="price-pin ${cls} ${focusCls}">${txt}</div>`,
     iconSize: [0, 0],
     iconAnchor: [0, 0]
   });
   const zOffset = isFocused ? 1400 : (isWin ? 1000 : 0);
-  const m = L.marker([station.lat, station.lon], { icon, zIndexOffset: zOffset }).addTo(markersGroup);
+  const m = L.marker([station.lat, station.lon], { icon: iconDiv, zIndexOffset: zOffset }).addTo(markersGroup);
   m.on('click', (/** @type {any} */ ev) => {
     L.DomEvent.stopPropagation(ev);
     state.mapFocusedStation = station;
@@ -324,7 +275,6 @@ export async function renderMapTab(forceFit = false) {
   const L = window.L;
   if (!leafletMap || !L) return;
 
-  syncMapTileTheme();
   setTimeout(() => leafletMap.invalidateSize(), 50);
 
   const opt = state.routeOptimization;
@@ -334,10 +284,10 @@ export async function renderMapTab(forceFit = false) {
   if (modeBar) {
     modeBar.innerHTML = `
       <button type="button" class="map-mode-btn ${!isRouteMode ? 'active' : ''}" id="mapModeAround" aria-pressed="${!isRouteMode}">
-        Autour (${state.nearbyMatches.length})
+        ${icon('myLocation', 15)} <span>Autour (${state.nearbyMatches.length})</span>
       </button>
       ${opt ? `<button type="button" class="map-mode-btn ${isRouteMode ? 'active' : ''}" id="mapModeRoute" aria-pressed="${isRouteMode}">
-        Trajet (${opt.stations.length})
+        ${icon('route', 15)} <span>Trajet (${opt.stations.length})</span>
       </button>` : ''}
     `;
     const btnAround = $('mapModeAround');
@@ -387,12 +337,10 @@ export async function renderMapTab(forceFit = false) {
   if (isRouteMode && opt) {
     if (btnArea) btnArea.classList.add('hidden');
 
-    // O16 : Utilise la polyligne échantillonnée (~2 500 pts au lieu de 27 000 pts)
     const polyPts = (state.activeSampled?.points?.length >= 2 ? state.activeSampled.points : opt.route.polyline)
       .map((/** @type {any} */ p) => [p.lat, p.lon]);
     const poly = L.polyline(polyPts, { color: '#38BDF8', weight: 5, opacity: 0.9 }).addTo(overlayGroup);
 
-    // Marqueurs Départ & Arrivée (A11)
     const startIcon = L.divIcon({
       className: 'pin-zero-anchor',
       html: `<div class="endpoint-pin start" title="Départ : ${esc(opt.route.originLabel)}">D</div>`,
@@ -411,7 +359,6 @@ export async function renderMapTab(forceFit = false) {
     const bestId = (opt.bestByNet || opt.bestByPrice)?.station.id;
     const span = Math.max(0.02, opt.maxPrice - opt.minPrice);
 
-    // Fix B9 : toujours sélectionner les 90 meilleures stations par coût net (indépendamment du tri de liste)
     const topByNet = [...opt.stations]
       .sort((a, b) => Number(a.exceedsRealDetour) - Number(b.exceedsRealDetour) || a.netCost - b.netCost)
       .slice(0, 90);
@@ -425,7 +372,6 @@ export async function renderMapTab(forceFit = false) {
       currentMarkerCandidates.push({ station: item.station, price: item.entry.price, cls, isWin });
     }
 
-    // Fix B7 : garantit la présence de `mapFocusedStation` même si elle est hors Top 90
     if (state.mapFocusedStation && !includedIds.has(state.mapFocusedStation.id)) {
       const e = getAvailablePrice(state.mapFocusedStation, state.settings.primaryFuel);
       if (e) {
@@ -446,7 +392,6 @@ export async function renderMapTab(forceFit = false) {
       }
     }
   } else {
-    // Mode Autour : Marqueur de référence utilisateur + Cercle de rayon (A11)
     const centerIcon = L.divIcon({
       className: 'pin-zero-anchor',
       html: `<div class="user-center-dot" title="${esc(state.centerLabel)}"></div>`,
@@ -466,7 +411,6 @@ export async function renderMapTab(forceFit = false) {
     }).addTo(overlayGroup);
 
     const bestId = state.nearbyMatches[0]?.station.id;
-    // Fix B9 : sélectionne les 90 meilleures stations par smartScore
     const topNearby = [...state.nearbyMatches]
       .sort((a, b) => a.smartScore - b.smartScore)
       .slice(0, 90);
@@ -488,7 +432,6 @@ export async function renderMapTab(forceFit = false) {
       currentMarkerCandidates.push({ station: m.station, price: m.entry.price, cls, isWin });
     }
 
-    // Fix B7 : garantit un marqueur pour la station focalisée (ex: n°81 à 100 ou favori hors filtre)
     if (state.mapFocusedStation && !includedIds.has(state.mapFocusedStation.id)) {
       const e = getAvailablePrice(state.mapFocusedStation, state.settings.primaryFuel);
       if (e) {
@@ -553,14 +496,14 @@ export function renderMapFloatingCard() {
         <div class="station-addr">${esc(stationSubtitle(st))}</div>
       </div>
       ${entry ? renderTotem(entry.price, isWinner) : ''}
-      <button type="button" id="btnCloseMapCard" class="mini-btn" aria-label="Fermer l’aperçu">✕</button>
+      <button type="button" id="btnCloseMapCard" class="mini-btn" aria-label="Fermer l’aperçu">${icon('close', 18)}</button>
     </div>
     ${corridor
       ? `<div style="font-size:12px;color:var(--mint);font-weight:700;margin-top:8px">Km ${Math.round(corridor.alongKm)} • Détour +${Formatters.distanceKm(corridor.roundTripDetourKm)} A/R (~${corridor.detourMinutes} min)${corridor.detourVerified ? ' ✓ IGN' : ''} • Plein ${Formatters.currency(corridor.fillCost)}</div>`
-      : `<div class="muted" style="margin-top:8px">📍 À ${Formatters.distanceKm(distKm)} de ${esc(state.centerLabel)}</div>`}
+      : `<div class="station-meta-line" style="margin-top:8px"><span style="color:var(--alert);display:inline-flex">${icon('place', 14)}</span><span>À ${Formatters.distanceKm(distKm)} de ${esc(state.centerLabel)}</span></div>`}
     <div class="btn-row">
-      <button type="button" id="btnMapOpenDetail" class="btn-outline">ℹ️ Tous les prix</button>
-      <button type="button" id="btnMapNav" class="btn-primary">🧭 ${esc(navLabel)}</button>
+      <button type="button" id="btnMapOpenDetail" class="btn-outline">${icon('info', 17)} <span>Tous les prix</span></button>
+      <button type="button" id="btnMapNav" class="btn-primary">${icon('directions', 18)} <span>${esc(navLabel)}</span></button>
     </div>
   `;
 

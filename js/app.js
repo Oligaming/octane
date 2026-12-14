@@ -215,20 +215,11 @@ export function requestGps(target) {
   );
 }
 
-// === Bootstrap, Auto-Refresh (A9), Système Thème (B19), Erreurs Globales & SW ===
+// === Bootstrap, Auto-Refresh, Erreurs Globales & SW ===
 async function bootstrap() {
   applyTheme();
 
-  // Suivi automatique du thème système iOS/Android/Desktop (fix B19)
-  const mql = window.matchMedia('(prefers-color-scheme: dark)');
-  mql.addEventListener('change', () => {
-    if (state.settings.theme === 'system') {
-      applyTheme();
-      if (state.tab === 'map') renderMapTab(false);
-    }
-  });
-
-  // Filet de sécurité global erreurs non interceptées (3.4)
+  // Filet de sécurité global erreurs non interceptées
   window.addEventListener('error', (ev) => {
     console.error('[Octane]', ev.error || ev.message);
   });
@@ -240,7 +231,7 @@ async function bootstrap() {
   initAroundView({ requestGps, syncLiveStations, onGlobalRefresh: refreshAllViews });
   initRouteView({ requestGps, switchTab, onGlobalRefresh: refreshAllViews });
   initMapView({ onAreaSearched: () => { if (state.tab !== 'map') renderAroundTab(); } });
-  initVehicleView({ syncLiveStations, onGlobalRefresh: refreshAllViews });
+  initVehicleView({ onGlobalRefresh: refreshAllViews });
   initDetailSheet({ switchTab, onStateChanged: refreshAllViews });
 
   // Délégation unique sur le ruban carburant (échange primary/secondary si on clique le 2e carburant)

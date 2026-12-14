@@ -1,4 +1,4 @@
-const CACHE_NAME = 'octane-pwa-v4';
+const CACHE_NAME = 'octane-pwa-v5';
 
 const APP_SHELL = [
   './',
@@ -14,6 +14,7 @@ const APP_SHELL = [
   './js/api.js',
   './js/engine.js',
   './js/state.js',
+  './js/icons.js',
   './js/services.js',
   './js/hours.js',
   './js/normalizer.js',
@@ -28,7 +29,9 @@ const APP_SHELL = [
   './data/station_brands.tsv',
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/icon-512.png',
+  './icons/icon-maskable-192.png',
+  './icons/icon-maskable-512.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -56,10 +59,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // Flux temps réel & tuiles cartographiques passent directement par le réseau
   if (url.origin !== self.location.origin) return;
 
-  // O18 : Réseau d'abord pour index.html (navigation) afin de servir la dernière version immédiatement en ligne
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
@@ -75,7 +76,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Modules & assets locaux : cache instantané avec revalidation en arrière-plan
   event.respondWith(
     caches.open(CACHE_NAME).then((cache) =>
       cache.match(req).then((cached) => {

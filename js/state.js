@@ -1,5 +1,5 @@
 // @ts-check
-// === Store d'État Global, Validation Stricte localStorage (B21) & Recalcul Sélectif (O11 + O13) ===
+// === Store d'État Global, Validation Stricte localStorage & Thème Unique « asphalte » ===
 
 import {
   FUEL_BY_ID,
@@ -10,9 +10,11 @@ import {
 } from './engine.js';
 import { SERVICE_FILTER_BY_ID } from './services.js';
 
+export const APP_VERSION = '1.2.0';
+export const THEME_NAME = 'asphalte';
+export const SW_CACHE_VERSION = 'octane-pwa-v5';
 export const SETTINGS_KEY = 'octane_pwa_settings_v1';
 
-const VALID_THEMES = new Set(['dark', 'light', 'system']);
 const VALID_GPS_APPS = new Set(['auto', 'gmaps', 'waze', 'apple']);
 const VALID_AGES = new Set([3, 7, 15, 30]);
 
@@ -28,9 +30,6 @@ function clampNum(val, min, max, fallback) {
   return Math.min(max, Math.max(min, n));
 }
 
-/**
- * Charge et valide chaque champ de `localStorage` pour éviter tout crash sur réglages corrompus (fix B21).
- */
 export function loadSettings() {
   const defaults = {
     primaryFuel: 'E10',
@@ -42,7 +41,7 @@ export function loadSettings() {
     avoidHighwayStations: false,
     only24h: false,
     maxPriceAgeDays: 7,
-    theme: 'dark',
+    theme: THEME_NAME,
     gpsApp: 'auto',
     favorites: /** @type {number[]} */ ([]),
     savedRoutes: [...PRESET_ROUTES]
@@ -96,7 +95,7 @@ export function loadSettings() {
       avoidHighwayStations: Boolean(p.avoidHighwayStations),
       only24h: Boolean(p.only24h),
       maxPriceAgeDays,
-      theme: VALID_THEMES.has(p.theme) ? p.theme : defaults.theme,
+      theme: THEME_NAME,
       gpsApp: VALID_GPS_APPS.has(p.gpsApp) ? p.gpsApp : defaults.gpsApp,
       favorites,
       savedRoutes
@@ -129,7 +128,7 @@ export const state = {
   syncError: /** @type {string | null} */ (null),
   swUpdateReg: /** @type {ServiceWorkerRegistration | null} */ (null),
 
-  // Around (B10 : initialisé depuis les préférences globales, modifiable librement ensuite)
+  // Around
   centerLabel: 'Paris',
   center: { lat: 48.8566, lon: 2.3522 },
   usingGps: false,
@@ -177,7 +176,6 @@ export const state = {
 };
 
 /**
- * Met à jour la base de stations en mémoire + Map O(1) (O13) + Index spatial (O14).
  * @param {any[]} stations
  * @param {Record<string, any>} nationalStats
  * @param {{ lastSyncMs: number, stationCount: number, source: string }} meta
@@ -242,13 +240,10 @@ export function recomputeRoute() {
 }
 
 export function applyTheme() {
-  const pref = state.settings.theme;
-  const isDark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  const themeName = isDark ? 'dark' : 'light';
-  document.documentElement.setAttribute('data-theme', themeName);
+  document.documentElement.setAttribute('data-theme', THEME_NAME);
   const meta = document.getElementById('metaThemeColor');
-  if (meta) meta.setAttribute('content', isDark ? '#0B0F14' : '#F3F6FA');
-  return themeName;
+  if (meta) meta.setAttribute('content', '#0B0F14');
+  return THEME_NAME;
 }
 
 const NEARBY_KEYS = new Set([
@@ -262,7 +257,6 @@ const ROUTE_KEYS = new Set([
 ]);
 
 /**
- * Met à jour les paramètres en ne recalculant QUE ce qui est impacté (fix O11).
  * @param {Partial<typeof state.settings>} patch
  * @param {() => void} [onUpdated]
  */
@@ -273,12 +267,9 @@ export function updateSettings(patch, onUpdated) {
   });
   if (!changedKeys.length) return;
 
-  state.settings = { ...state.settings, ...patch };
+  state.settings = { ...state.settings, ...patch, theme: THEME_NAME };
   saveSettings(state.settings);
 
-  if (changedKeys.includes('theme')) {
-    applyTheme();
-  }
   if (changedKeys.includes('avoidHighwayStations') && typeof patch.avoidHighwayStations === 'boolean') {
     state.nearbyExcludeHighways = patch.avoidHighwayStations;
     state.routeAvoidHighwayStations = patch.avoidHighwayStations;

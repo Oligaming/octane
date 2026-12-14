@@ -1,5 +1,5 @@
 // @ts-check
-// === Fiche Détail Station (Bottom Sheet) : Simulateur Live (B11), Horaires 7j (A2), Historique 30j (A13), Gestes & Focus Trap (3.2) ===
+// === Fiche Détail Station (Bottom Sheet) : Icônes Icons.Rounded.* identiques à l'app Kotlin ===
 
 import { FUEL_TYPES, FUEL_BY_ID, Formatters, haversineKm, getAvailablePrice } from '../engine.js';
 import { decodeServicesMask } from '../services.js';
@@ -12,6 +12,7 @@ import {
   gpsActionLabel
 } from '../api.js';
 import { state, toggleFavorite } from '../state.js';
+import { icon } from '../icons.js';
 import {
   $,
   esc,
@@ -50,7 +51,6 @@ export function initDetailSheet(deps) {
     if (e.target === overlay) closeDetailSheet();
   });
 
-  // Fermeture Échap + Focus Trap dans la modale (3.2)
   document.addEventListener('keydown', (e) => {
     if (!state.detailStation) return;
     if (e.key === 'Escape') {
@@ -73,7 +73,6 @@ export function initDetailSheet(deps) {
     }
   });
 
-  // Glissement tactile vers le bas pour fermer la fiche (3.2)
   let touchStartY = 0;
   let touchDeltaY = 0;
   let draggingSheet = false;
@@ -181,9 +180,7 @@ async function loadStationHistoryIntoSheet(stationId) {
           ${renderSparklineSvg(pts, meta.color, 118, 32)}
         </div>
       </div>`;
-  } catch (_) {
-    /* historique optionnel silencieux hors-ligne */
-  }
+  } catch (_) { /* ignore */ }
 }
 
 export function renderDetailSheet() {
@@ -196,7 +193,6 @@ export function renderDetailSheet() {
   const weekly = formatWeeklySchedule(st);
   const services = decodeServicesMask(st.servicesMask);
 
-  // Choix du carburant simulé (évite tout carburant en rupture)
   const simFuelId = getAvailablePrice(st, state.settings.primaryFuel)
     ? state.settings.primaryFuel
     : (state.settings.secondaryFuel && getAvailablePrice(st, state.settings.secondaryFuel))
@@ -207,7 +203,6 @@ export function renderDetailSheet() {
   const simFuelMeta = simFuelId ? FUEL_BY_ID[simFuelId] : FUEL_BY_ID[state.settings.primaryFuel];
   const natAvg = simFuelId ? state.nationalStats[simFuelId]?.avg : null;
 
-  // Contexte distance ou trajet
   const isRouteCtx = (state.tab === 'route' || (state.tab === 'map' && state.mapRouteMode)) && Boolean(state.routeOptimization);
   const corridorMatch = isRouteCtx
     ? state.routeOptimization?.stations?.find((/** @type {any} */ x) => x.station.id === st.id)
@@ -236,21 +231,22 @@ export function renderDetailSheet() {
         <div style="font-size:18px;font-weight:900">${esc(st.brand)}</div>
         <div class="muted">${esc(stationSubtitle(st))}</div>
       </div>
-      <button type="button" id="btnSheetFav" class="mini-btn ${isFav ? 'fav' : ''}" aria-label="${isFav ? 'Retirer des favoris' : 'Ajouter aux favoris'}" aria-pressed="${isFav}">${isFav ? '★' : '☆'}</button>
-      <button type="button" id="btnSheetShare" class="mini-btn" aria-label="Partager ce bon plan">📤</button>
-      <button type="button" id="btnSheetClose" class="mini-btn" aria-label="Fermer la fiche">✕</button>
+      <button type="button" id="btnSheetFav" class="mini-btn ${isFav ? 'fav' : ''}" aria-label="${isFav ? 'Retirer des favoris' : 'Ajouter aux favoris'}" aria-pressed="${isFav}">${isFav ? icon('star', 20) : icon('starBorder', 20)}</button>
+      <button type="button" id="btnSheetShare" class="mini-btn" style="color:var(--text)" aria-label="Partager ce bon plan">${icon('share', 19)}</button>
+      <button type="button" id="btnSheetClose" class="mini-btn" style="color:var(--text)" aria-label="Fermer la fiche">${icon('close', 19)}</button>
     </div>
 
-    <div class="muted" style="margin-bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+    <div class="station-meta-line" style="margin-bottom:12px">
       ${corridorMatch
-        ? `<span style="color:var(--mint);font-weight:700">🛣️ Km ${Math.round(corridorMatch.alongKm)} • Détour ${Formatters.distanceKm(corridorMatch.roundTripDetourKm)} A/R (~${corridorMatch.detourMinutes} min)${corridorMatch.detourVerified ? ' ✓ IGN' : ''}</span>`
-        : `<span>📍 À ${Formatters.distanceKm(distFromCenterKm)} de ${esc(state.centerLabel)}</span>`}
-      <span>• ${esc(openInfo.detailLabel)}</span>
+        ? `<span style="color:var(--mint);display:inline-flex;align-items:center;gap:4px;font-weight:700">${icon('route', 15)} Km ${Math.round(corridorMatch.alongKm)} • Détour ${Formatters.distanceKm(corridorMatch.roundTripDetourKm)} A/R (~${corridorMatch.detourMinutes} min)${corridorMatch.detourVerified ? ' ✓ IGN' : ''}</span>`
+        : `<span style="color:var(--alert);display:inline-flex">${icon('place', 15)}</span><span>À ${Formatters.distanceKm(distFromCenterKm)} de ${esc(state.centerLabel)}</span>`}
+      <span style="display:inline-flex;margin-left:3px">${icon('schedule', 14)}</span>
+      <span>${esc(openInfo.detailLabel)}</span>
     </div>
 
     <div class="btn-row" style="margin-bottom:14px">
-      <button type="button" id="btnSheetNav" class="btn-primary">🧭 ${esc(navLabel)}</button>
-      <button type="button" id="btnSheetMap" class="btn-outline">🗺️ Voir carte</button>
+      <button type="button" id="btnSheetNav" class="btn-primary">${icon('directions', 19)} <span>${esc(navLabel)}</span></button>
+      <button type="button" id="btnSheetMap" class="btn-outline">${icon('map', 18)} <span>Voir carte</span></button>
     </div>
 
     <div class="section-label">TARIFS EN DIRECT (PRIX-CARBURANTS.GOUV.FR)</div>
@@ -268,7 +264,7 @@ export function renderDetailSheet() {
             <div style="min-width:0">
               <div style="font-size:13.5px;font-weight:700;display:flex;flex-wrap:wrap;align-items:center;gap:5px">
                 <span>${esc(f.displayName)}</span>
-                ${isPrimary ? '<span class="status-pill pill-primary">MOTEUR</span>' : (isSecondary ? '<span class="status-pill pill-cobalt">2e</span>' : '')}
+                ${isPrimary ? '<span class="status-pill pill-primary">VOTRE MOTEUR</span>' : (isSecondary ? '<span class="status-pill pill-cobalt">2e</span>' : '')}
                 ${freshAlert}
               </div>
               ${e ? `<div class="muted" style="font-size:11px">Relevé : ${esc(Formatters.freshness(e.ts))}</div>` : ''}
@@ -303,23 +299,22 @@ export function renderDetailSheet() {
       </details>` : ''}
 
     ${services.length ? `
-      <div class="section-label" style="margin-top:12px;color:var(--muted)">SERVICES (${services.length})</div>
+      <div class="section-label" style="margin-top:12px;color:var(--muted)">SERVICES DISPONIBLES (${services.length})</div>
       <div class="chip-wrap">
         ${services.map((srv) => `<span class="chip static-chip">${esc(srv)}</span>`).join('')}
       </div>` : ''}
   `;
 
-  // Mise à jour initiale et dynamique de l'économie vs moyenne nationale (fix B11)
   const updateSimDeltaText = () => {
     const deltaEl = $('simNatDelta');
     if (!deltaEl || !simEntry || !natAvg) return;
     const diff = (natAvg - simEntry.price) * state.detailSimLiters;
     if (diff >= 0.15) {
       deltaEl.style.color = 'var(--mint)';
-      deltaEl.textContent = `Économie de ${Formatters.currency(diff)} vs moyenne nationale (${Formatters.pricePerLiter(natAvg)})`;
+      deltaEl.textContent = `Économie de ${Formatters.currency(diff)} par rapport à la moyenne nationale (${Formatters.pricePerLiter(natAvg)})`;
     } else if (diff <= -0.15) {
       deltaEl.style.color = 'var(--alert)';
-      deltaEl.textContent = `Surcoût de +${Formatters.currency(Math.abs(diff))} vs moyenne nationale (${Formatters.pricePerLiter(natAvg)})`;
+      deltaEl.textContent = `Surcoût de +${Formatters.currency(Math.abs(diff))} par rapport à la moyenne nationale (${Formatters.pricePerLiter(natAvg)})`;
     } else {
       deltaEl.style.color = 'var(--muted)';
       deltaEl.textContent = `Tarif aligné sur la moyenne nationale (${Formatters.pricePerLiter(natAvg)})`;
@@ -363,7 +358,6 @@ export function renderDetailSheet() {
   const btnMap = $('btnSheetMap');
   if (btnMap) {
     btnMap.onclick = () => {
-      // Fix B8 : préserver mapRouteMode si la fiche a été ouverte depuis l'onglet Carte !
       const preserveRouteMode = state.tab === 'map'
         ? state.mapRouteMode
         : (state.tab === 'route' && Boolean(state.routeOptimization));

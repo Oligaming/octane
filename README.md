@@ -18,20 +18,21 @@
 - **Prix & horaires en direct** (`data.economie.gouv.fr` Flux instantané v2) traités dans un **Web Worker dédié**, services encodés en bitmask 32-bit, filtre **« Ouvert maintenant »**, alertes de fraîcheur (`> 3 j` / `> 7 j`), **10 127 enseignes** (`data/station_brands.tsv`) et cache hors-ligne `IndexedDB`.
 - **Optimiseur de trajet & détour routier réel IGN** : autocomplétion **IGN Géoplateforme / BAN**, itinéraire **IGN Géoplateforme** (avec exclusion d'autoroutes vérifiée), réglage du **détour max (`± 0,5` à `± 20 km`)**, **vérification du vrai détour routier (échangeurs compris)** sur le Top 8 des candidats, calcul de **rentabilité nette détour déduit** et filtre d'autonomie restante.
 - **Motorisation globale & Tendances 7 / 30 jours** : Gazole B7, SP95-E10, SP98, SP95, E85, GPLc + bi-carburation, profil réservoir/consommation, simulateur de rentabilité et **Observatoire national avec historique et sparklines 7 / 30 jours**.
-- **Carte interactive native Jour / Nuit** (Leaflet local chargé à la demande + tuiles **Esri Dark Gray Canvas / Plan IGN Géoplateforme** avec repli OpenStreetMap), clustering adaptatif, recherche par zone et lancement GPS au choix (**Auto / Google Maps / Waze / Apple Plans**).
+- **Carte interactive sombre « Asphalte »** (Leaflet local chargé à la demande + tuiles **Esri Dark Gray Canvas** avec repli OpenStreetMap), clustering adaptatif, recherche par zone et lancement GPS au choix (**Auto / Google Maps / Waze / Apple Plans**).
 
 ## Architecture (ES Modules sans build)
 
 ```text
-index.html                  # App shell PWA accessible + anti-flash thème
+index.html                  # App shell PWA accessible (thème unique « Asphalte »)
 sw.js                       # Service Worker (network-first HTML + cache assets)
-css/styles.css              # Design system « Asphalt & Signal » (Nuit & Jour)
+css/styles.css              # Design system sombre « Asphalte »
 fonts/                      # Polices locales woff2 (Inter & JetBrains Mono)
 vendor/leaflet/             # Leaflet 1.9.4 hébergé en local (lazy-loaded)
 data/station_brands.tsv     # Répertoire OSM des enseignes (coordonnées 5 décimales)
 js/
   app.js                    # Orchestrateur principal, GPS, sync & auto-refresh
   state.js                  # Store d'état, validation localStorage & recalcul sélectif
+  icons.js                  # Icônes vectorielles Material Rounded (parité app Kotlin)
   worker.js                 # Web Worker : téléchargement, parsing, bitmask & IndexedDB
   normalizer.js             # Normalisation pure des enregistrements & enseignes
   engine.js                 # Moteur géodésique, grilles spatiales 2D & optimisation trajet

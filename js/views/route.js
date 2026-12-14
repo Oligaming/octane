@@ -1,5 +1,5 @@
 // @ts-check
-// === Onglet 2 : TRAJET (DOM Input Persistant B1, Verrou/Abort B3, Alerte Repli B4, Géocodage Parallèle O5, Détour Réel IGN A1, Horaires A2) ===
+// === Onglet 2 : TRAJET (Icônes Icons.Rounded.* identiques à l'app Kotlin + Détours Réels IGN) ===
 
 import {
   FUEL_BY_ID,
@@ -20,6 +20,7 @@ import {
 import { state, updateSettings, recomputeRoute, toggleFavorite } from '../state.js';
 import { attachAddressAutocomplete } from '../autocomplete.js';
 import { openDetailSheet } from './sheet.js';
+import { icon } from '../icons.js';
 import {
   $,
   esc,
@@ -64,9 +65,6 @@ export function initRouteView(deps) {
   onGlobalRefreshFn = deps.onGlobalRefresh;
 }
 
-/**
- * Synchronise la valeur visible des champs départ/destination sans recréer les `<input>`.
- */
 export function syncRouteInputValues() {
   originAutocomplete?.setValue(state.originText);
   destAutocomplete?.setValue(state.destText);
@@ -80,32 +78,35 @@ function ensureRouteShellMounted() {
   root.innerHTML = `
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <div>
-          <div class="section-label">OPTIMISEUR DE TRAJET</div>
-          <div id="routeHeaderSub" class="muted">Meilleur prix le long de votre route</div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span style="color:var(--primary);display:inline-flex" aria-hidden="true">${icon('route', 22)}</span>
+          <div>
+            <div class="section-label" style="margin-bottom:2px">OPTIMISEUR DE TRAJET</div>
+            <div id="routeHeaderSub" class="muted">Meilleur prix le long de votre route</div>
+          </div>
         </div>
-        <button type="button" id="btnSwapRoute" class="icon-btn" title="Inverser départ et destination" aria-label="Inverser départ et destination">⇅</button>
+        <button type="button" id="btnSwapRoute" class="icon-btn" style="color:var(--cobalt)" title="Inverser départ et destination" aria-label="Inverser départ et destination">${icon('swapVert', 21)}</button>
       </div>
 
       <div class="input-wrap">
         <div class="input-box">
-          <span style="color:var(--mint)" aria-hidden="true">●</span>
+          <span style="color:var(--primary);display:inline-flex" aria-hidden="true">${icon('tripOrigin', 19)}</span>
           <input id="routeOriginInput" type="text" enterkeyhint="next" value="${esc(state.originText)}"
             placeholder="Départ (ville, adresse ou GPS)…" autocomplete="off"
             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-label="Point de départ">
-          <button type="button" id="btnClearOrigin" class="input-icon-btn hidden" style="color:var(--muted)" aria-label="Effacer le départ">✕</button>
-          <button type="button" id="btnOriginGps" class="input-icon-btn" title="Ma position GPS" aria-label="Utiliser ma position GPS au départ">📍</button>
+          <button type="button" id="btnClearOrigin" class="input-icon-btn hidden" style="color:var(--muted)" aria-label="Effacer le départ">${icon('clear', 18)}</button>
+          <button type="button" id="btnOriginGps" class="input-icon-btn" title="Ma position GPS" aria-label="Utiliser ma position GPS au départ">${icon('myLocation', 20)}</button>
         </div>
         <div id="routeOriginSuggestions" class="suggestions-list hidden"></div>
       </div>
 
       <div class="input-wrap">
         <div class="input-box">
-          <span style="color:var(--primary)" aria-hidden="true">🏁</span>
+          <span style="color:var(--primary);display:inline-flex" aria-hidden="true">${icon('flag', 19)}</span>
           <input id="routeDestInput" type="text" enterkeyhint="go" value="${esc(state.destText)}"
             placeholder="Destination (ville ou adresse)…" autocomplete="off"
             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-label="Destination">
-          <button type="button" id="btnClearDest" class="input-icon-btn hidden" style="color:var(--muted)" aria-label="Effacer la destination">✕</button>
+          <button type="button" id="btnClearDest" class="input-icon-btn hidden" style="color:var(--muted)" aria-label="Effacer la destination">${icon('clear', 18)}</button>
         </div>
         <div id="routeDestSuggestions" class="suggestions-list hidden"></div>
       </div>
@@ -363,7 +364,6 @@ function ensureRouteShellMounted() {
 }
 
 /**
- * Timeline SVG utilisant les variables CSS du thème actif (fix 3.2 Thème clair).
  * @param {any} opt
  * @param {any} winner
  */
@@ -426,7 +426,7 @@ export function renderRouteResultsOnly() {
 
       ${opt.route.avoidHighwaysIgnored ? `
         <div class="caution-banner" style="margin-bottom:10px">
-          <span>⚠️ Itinéraire de secours : le serveur principal étant indisponible, les autoroutes n’ont pas pu être exclues du tracé.</span>
+          <span>Itinéraire de secours : le serveur principal étant indisponible, les autoroutes n’ont pas pu être exclues du tracé.</span>
         </div>` : ''}
 
       <div class="route-banner">
@@ -436,12 +436,12 @@ export function renderRouteResultsOnly() {
             ${Math.round(opt.route.totalDistanceKm)} km • ${Formatters.durationMin(opt.route.totalDurationMinutes)} • Conso ~${opt.tripLiters.toFixed(1).replace('.', ',')} L (${Formatters.currency(opt.tripCostBest)})
           </div>
           ${state.verifyingRealDetours
-            ? `<div style="font-size:11px;color:var(--cobalt);margin-top:3px">⏳ Vérification IGN du détour routier réel (échangeurs)…</div>`
+            ? `<div style="font-size:11px;color:var(--cobalt);margin-top:3px">Vérification IGN du détour routier réel (échangeurs)…</div>`
             : (opt.hasVerifiedDetours ? `<div style="font-size:11px;color:var(--mint);margin-top:3px">✓ Détours routiers réels vérifiés via IGN sur les meilleurs arrêts</div>` : '')}
         </div>
         <div style="display:flex;gap:6px">
-          <button type="button" id="btnSaveCurrRoute" class="icon-btn" title="${isCustomSaved ? 'Retirer des trajets enregistrés' : 'Enregistrer ce trajet'}" aria-label="Enregistrer ce trajet" aria-pressed="${isCustomSaved}">${isCustomSaved ? '★' : '🔖'}</button>
-          <button type="button" data-open-route-map class="icon-btn" title="Voir sur la carte" aria-label="Voir le trajet sur la carte">🗺️</button>
+          <button type="button" id="btnSaveCurrRoute" class="icon-btn" style="${isCustomSaved ? 'color:var(--primary)' : ''}" title="${isCustomSaved ? 'Retirer des trajets enregistrés' : 'Enregistrer ce trajet'}" aria-label="Enregistrer ce trajet" aria-pressed="${isCustomSaved}">${isCustomSaved ? icon('bookmark', 19) : icon('bookmarkAdd', 20)}</button>
+          <button type="button" data-open-route-map class="icon-btn" title="Voir sur la carte" aria-label="Voir le trajet sur la carte">${icon('map', 19)}</button>
         </div>
       </div>
 
@@ -482,17 +482,17 @@ export function renderRouteResultsOnly() {
 
           ${opt.bestByPrice && opt.bestByPrice.station.id !== winner.station.id ? `
             <div style="font-size:12px;color:var(--mint);margin-top:10px">
-              💡 ${esc(opt.bestByPrice.station.brand)} (${esc(opt.bestByPrice.station.city)}) affiche ${Formatters.pricePerLiter(opt.bestByPrice.entry.price)}, mais son détour (+${Formatters.distanceKm(opt.bestByPrice.roundTripDetourKm)} A/R) coûte ${Formatters.currency(opt.bestByPrice.detourCost)} : ${esc(winner.station.brand)} reste plus rentable net !
+              ${esc(opt.bestByPrice.station.brand)} (${esc(opt.bestByPrice.station.city)}) affiche ${Formatters.pricePerLiter(opt.bestByPrice.entry.price)}, mais son détour (+${Formatters.distanceKm(opt.bestByPrice.roundTripDetourKm)} A/R) coûte ${Formatters.currency(opt.bestByPrice.detourCost)} : ${esc(winner.station.brand)} reste plus rentable net !
             </div>` : ''}
 
           ${opt.trappedCheapStation ? `
             <div style="font-size:11.5px;color:var(--caution);margin-top:8px">
-              🛡️ Piège évité : ${esc(opt.trappedCheapStation.station.brand)} (${esc(opt.trappedCheapStation.station.city)}, ${Formatters.pricePerLiter(opt.trappedCheapStation.entry.price)}) impose en réalité +${Formatters.distanceKm(opt.trappedCheapStation.roundTripDetourKm)} de sortie routière (hors tolérance).
+              Piège évité : ${esc(opt.trappedCheapStation.station.brand)} (${esc(opt.trappedCheapStation.station.city)}, ${Formatters.pricePerLiter(opt.trappedCheapStation.entry.price)}) impose en réalité +${Formatters.distanceKm(opt.trappedCheapStation.roundTripDetourKm)} de sortie routière (hors tolérance).
             </div>` : ''}
 
           <div class="btn-row">
-            <button type="button" id="btnHeroNavVia" class="btn-primary mint">🧭 ${esc(navHeroLabel)}</button>
-            <button type="button" data-open-route-map class="btn-outline">🗺️ Carte trajet</button>
+            <button type="button" id="btnHeroNavVia" class="btn-primary mint">${icon('directions', 18)} <span>${esc(navHeroLabel)}</span></button>
+            <button type="button" data-open-route-map class="btn-outline">${icon('map', 18)} <span>Carte trajet</span></button>
           </div>
         </article>
 
@@ -502,6 +502,7 @@ export function renderRouteResultsOnly() {
         </div>
 
         <div class="chip-row" data-row-key="routeSorts" role="group" aria-label="Tri des stations du trajet">
+          <span class="row-lead-icon" aria-hidden="true">${icon('tune', 18)}</span>
           ${[
             ['BEST_NET', 'Rentabilité nette'],
             ['LOWEST_PRICE', 'Prix au litre'],
@@ -548,8 +549,8 @@ export function renderRouteResultsOnly() {
                   <div class="muted">Plein ${state.settings.tankFillLiters}L : ${Formatters.currency(it.fillCost)}${it.netSavingsAvg >= 0.3 ? ` • <span style="color:var(--mint);font-weight:700">Gain net ${Formatters.currency(it.netSavingsAvg)}</span>` : ''}</div>
                 </div>
                 <div class="station-actions">
-                  <button type="button" class="mini-btn ${isFav ? 'fav' : ''}" data-fav-st="${it.station.id}" aria-label="${isFav ? 'Retirer des favoris' : 'Ajouter aux favoris'}" aria-pressed="${isFav}">${isFav ? '★' : '☆'}</button>
-                  <button type="button" class="mini-btn go" data-nav-st="${it.station.id}" title="${esc(navHeroLabel)}" aria-label="${esc(navHeroLabel)}">🧭</button>
+                  <button type="button" class="mini-btn ${isFav ? 'fav' : ''}" data-fav-st="${it.station.id}" aria-label="${isFav ? 'Retirer des favoris' : 'Ajouter aux favoris'}" aria-pressed="${isFav}">${isFav ? icon('star', 19) : icon('starBorder', 19)}</button>
+                  <button type="button" class="mini-btn go" data-nav-st="${it.station.id}" title="${esc(navHeroLabel)}" aria-label="${esc(navHeroLabel)}">${icon('directions', 19)}</button>
                 </div>
               </div>
             </article>`;
@@ -561,6 +562,7 @@ export function renderRouteResultsOnly() {
           </button>` : ''}
       ` : `
         <div class="empty-state">
+          <div style="color:var(--primary);margin-bottom:8px">${icon('localGasStation', 30)}</div>
           <div style="font-weight:700">Aucune station ${esc(FUEL_BY_ID[opt.fuelId]?.shortLabel || '')} à moins de ${Formatters.distanceKm(opt.maxDetourKm)} du tracé</div>
           <div class="muted" style="margin-top:6px">Augmentez le curseur de détour max ou désactivez certains filtres.</div>
         </div>
@@ -578,7 +580,11 @@ export function renderRouteTab() {
   if (sub) sub.textContent = `Meilleur prix ${fuel.shortLabel} le long de votre route`;
 
   const btnOriginGps = $('btnOriginGps');
-  if (btnOriginGps) btnOriginGps.textContent = state.locatingGpsTarget === 'origin' ? '⏳' : '📍';
+  if (btnOriginGps) {
+    btnOriginGps.innerHTML = state.locatingGpsTarget === 'origin'
+      ? icon('refresh', 19, 'spin')
+      : icon('myLocation', 20);
+  }
 
   const controlsBody = /** @type {HTMLElement | null} */ ($('routeControlsBody'));
   if (!controlsBody) return;
@@ -591,7 +597,7 @@ export function renderRouteTab() {
           return `
             <span class="saved-route-pill">
               <button type="button" class="chip" data-saved-route="${esc(sr.id)}">${esc(sr.name)}</button>
-              ${isCustom ? `<button type="button" class="saved-route-del" data-del-saved-route="${esc(sr.id)}" title="Supprimer ce trajet" aria-label="Supprimer ${esc(sr.name)}">✕</button>` : ''}
+              ${isCustom ? `<button type="button" class="saved-route-del" data-del-saved-route="${esc(sr.id)}" title="Supprimer ce trajet" aria-label="Supprimer ${esc(sr.name)}">${icon('close', 14)}</button>` : ''}
             </span>`;
         }).join('')}
       </div>
@@ -611,7 +617,7 @@ export function renderRouteTab() {
       </div>
 
       <div class="chip-wrap" role="group" aria-label="Options du trajet">
-        <button type="button" class="chip mint ${state.routeOnlyOpenNow ? 'active' : ''}" id="rOpenNow" aria-pressed="${state.routeOnlyOpenNow}">🕒 Ouvert maintenant</button>
+        <button type="button" class="chip mint ${state.routeOnlyOpenNow ? 'active' : ''}" id="rOpenNow" aria-pressed="${state.routeOnlyOpenNow}">${icon('schedule', 15)} <span>Ouvert maintenant</span></button>
         <button type="button" class="chip mint ${state.routeAvoidHighwayStations ? 'active' : ''}" id="rNoHwySt" aria-pressed="${state.routeAvoidHighwayStations}">Exclure aires d'autoroute</button>
         <button type="button" class="chip ${state.routeOnly24h ? 'active' : ''}" id="r24h" aria-pressed="${state.routeOnly24h}">Automate 24/24</button>
         <button type="button" class="chip ${state.routeAvoidHighwaysItinerary ? 'active' : ''}" id="rNoHwyPath" aria-pressed="${state.routeAvoidHighwaysItinerary}">Trajet sans autoroute</button>
@@ -629,10 +635,11 @@ export function renderRouteTab() {
           <input id="autoSlider" type="range" min="50" max="900" step="10" value="${state.routeAutonomyKm}">
         </div>` : ''}
 
-      ${state.routeError ? `<div role="alert" style="color:var(--alert);font-size:12.5px;margin-bottom:8px">⚠️ ${esc(state.routeError)}</div>` : ''}
+      ${state.routeError ? `<div role="alert" style="color:var(--alert);font-size:12.5px;margin-bottom:8px">${esc(state.routeError)}</div>` : ''}
 
       <button type="button" id="btnComputeRoute" class="btn-primary" ${state.computingRoute ? 'disabled' : ''}>
-        ${state.computingRoute ? '⏳ Calcul itinéraire IGN & analyse…' : '🧭 Trouver la meilleure station sur ce trajet'}
+        ${state.computingRoute ? icon('refresh', 18, 'spin') : icon('navigation', 18)}
+        <span>${state.computingRoute ? 'Calcul itinéraire IGN & analyse…' : 'Trouver la meilleure station sur ce trajet'}</span>
       </button>
     `;
   });
@@ -641,7 +648,6 @@ export function renderRouteTab() {
 }
 
 /**
- * Lance en arrière-plan la vérification du détour routier réel IGN (A1) sur le Top 8 des candidats actuels.
  * @param {number} [expectedSeq]
  * @param {AbortSignal} [signal]
  */
@@ -681,7 +687,6 @@ export async function calculateRouteNow() {
     return;
   }
 
-  // Fix B3 : annule immédiatement tout calcul précédent encore en cours
   const mySeq = ++routeCalcSeq;
   if (activeRouteAbort) activeRouteAbort.abort();
   const ctrl = new AbortController();
@@ -696,7 +701,6 @@ export async function calculateRouteNow() {
   renderRouteTab();
 
   try {
-    // Fix O5 : géocodage parallèle départ + arrivée
     const [origHit, destHit] = await Promise.all([
       state.originPoint ? Promise.resolve(null) : searchAddresses(oq, 1, ctrl.signal).then((r) => r[0] || null),
       state.destPoint ? Promise.resolve(null) : searchAddresses(dq, 1, ctrl.signal).then((r) => r[0] || null)

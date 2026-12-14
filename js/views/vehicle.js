@@ -1,21 +1,19 @@
 // @ts-check
-// === Onglet 4 : VÉHICULE, OBSERVATOIRE & TENDANCES 7/30J (A13), CHOIX GPS (A8), CURSEURS LIVE (B17) & CRÉDITS ===
+// === Onglet 4 : VÉHICULE, OBSERVATOIRE & VERSIONS (Icônes Icons.Rounded.*, sans Apparence/Sync) ===
 
 import { FUEL_TYPES, FUEL_BY_ID, Formatters, analyzeDetourBreakEven } from '../engine.js';
 import { GPS_APPS } from '../api.js';
-import { state, updateSettings } from '../state.js';
+import { APP_VERSION, THEME_NAME, SW_CACHE_VERSION, state, updateSettings } from '../state.js';
+import { icon } from '../icons.js';
 import { $, esc, renderEuBadge, renderSparklineSvg } from '../ui.js';
 
-/** @type {((force: boolean) => void) | null} */
-let triggerSyncFn = null;
 /** @type {(() => void) | null} */
 let onGlobalRefreshFn = null;
 
 /**
- * @param {{ syncLiveStations: (force: boolean) => void, onGlobalRefresh: () => void }} deps
+ * @param {{ onGlobalRefresh: () => void }} deps
  */
 export function initVehicleView(deps) {
-  triggerSyncFn = deps.syncLiveStations;
   onGlobalRefreshFn = deps.onGlobalRefresh;
 }
 
@@ -29,8 +27,8 @@ function renderBreakEvenRowsHtml(tank, conso, refPrice) {
     const a = analyzeDetourBreakEven(km, tank, conso, refPrice);
     return `
       <div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0">
-        <span>Écart ${km} km (${Formatters.distanceKm(a.roundTripKm)} A/R)</span>
-        <span style="color:var(--mint);font-weight:700">Dès −${a.breakEvenCents.toFixed(1).replace('.', ',')} cts/L (${Formatters.currency(a.extraCost)})</span>
+        <span>Écart de ${km} km (${Formatters.distanceKm(a.roundTripKm)} A/R)</span>
+        <span style="color:var(--mint);font-weight:700">Rentable dès −${a.breakEvenCents.toFixed(1).replace('.', ',')} cts/L (coût ${Formatters.currency(a.extraCost)})</span>
       </div>`;
   }).join('');
 }
@@ -45,8 +43,11 @@ export function renderVehicleTab() {
 
   root.innerHTML = `
     <div class="card">
-      <div class="section-label">MOTORISATION GLOBALE DU VÉHICULE</div>
-      <div class="muted">Carburant principal utilisé partout dans Octane (Autour, Trajet et Carte).</div>
+      <div class="section-head-row">
+        ${icon('directionsCar', 18)}
+        <span class="section-label">MOTORISATION GLOBALE DU VÉHICULE</span>
+      </div>
+      <div class="muted">Carburant principal utilisé par défaut sur la carte, autour de vous et sur tous vos trajets.</div>
       <div class="motor-grid" role="radiogroup" aria-label="Carburant principal">
         ${FUEL_TYPES.map((f) => {
           const sel = s.primaryFuel === f.id;
@@ -60,7 +61,7 @@ export function renderVehicleTab() {
             </button>`;
         }).join('')}
       </div>
-      <div class="muted" style="margin:12px 0 6px">Carburant secondaire / Bi-carburation (optionnel)</div>
+      <div class="muted" style="margin:12px 0 6px">Bi-carburation / Carburant secondaire (optionnel)</div>
       <div class="chip-wrap" role="group" aria-label="Carburant secondaire">
         <button type="button" class="chip ${s.secondaryFuel === null ? 'active' : ''}" data-sfuel="" aria-pressed="${s.secondaryFuel === null}">Aucun</button>
         ${FUEL_TYPES.filter((f) => f.id !== s.primaryFuel).map((f) => {
@@ -71,8 +72,11 @@ export function renderVehicleTab() {
     </div>
 
     <div class="card">
-      <div class="section-label">APPLICATION GPS &amp; PRÉFÉRENCES TRAJET</div>
-      <div class="muted" style="margin-bottom:6px">Application de guidage ouverte au clic sur 🧭</div>
+      <div class="section-head-row">
+        ${icon('tune', 18)}
+        <span class="section-label">DÉTOUR MAX &amp; PRÉFÉRENCES TRAJET</span>
+      </div>
+      <div class="muted" style="margin-bottom:6px">Application de guidage ouverte par défaut</div>
       <div class="chip-wrap" role="radiogroup" aria-label="Application GPS préférée">
         ${GPS_APPS.map((app) => {
           const act = s.gpsApp === app.id;
@@ -82,7 +86,7 @@ export function renderVehicleTab() {
 
       <div class="slider-panel">
         <div class="slider-header">
-          <label for="prefDetour">Détour maximal par défaut</label>
+          <label for="prefDetour">Détour maximal par défaut (Trajet)</label>
           <span id="prefDetourVal" class="slider-val">± ${s.defaultMaxDetourKm.toFixed(1).replace('.', ',')} km</span>
         </div>
         <input id="prefDetour" type="range" min="0.5" max="20" step="0.5" value="${s.defaultMaxDetourKm}">
@@ -98,8 +102,8 @@ export function renderVehicleTab() {
 
       <div class="toggle-row">
         <div>
-          <div class="toggle-title">Exclure les aires d'autoroute</div>
-          <div class="toggle-sub">Privilégie les sorties proches (souvent −20 à −30 cts/L)</div>
+          <div class="toggle-title">Exclure les stations sur aires d'autoroute</div>
+          <div class="toggle-sub">Recommande les stations proches des sorties (souvent −20 à −30 cts/L)</div>
         </div>
         <label class="switch"><input id="prefNoHwy" type="checkbox" aria-label="Exclure les aires d'autoroute" ${s.avoidHighwayStations ? 'checked' : ''}><span class="switch-track"></span></label>
       </div>
@@ -112,17 +116,21 @@ export function renderVehicleTab() {
         <label class="switch"><input id="pref24h" type="checkbox" aria-label="Exiger un automate CB 24h/24" ${s.only24h ? 'checked' : ''}><span class="switch-track"></span></label>
       </div>
 
-      <div class="muted" style="margin:8px 0 6px">Fraîcheur maximale des relevés</div>
+      <div class="muted" style="margin:8px 0 6px">Fraîcheur maximale des relevés de prix</div>
       <div class="chip-wrap" role="group" aria-label="Fraîcheur maximale des relevés">
-        ${[[3, '< 3 j'], [7, '< 7 j'], [15, '< 15 j'], [30, 'Tous']].map(([d, lbl]) => {
+        ${[[3, '< 3 jours'], [7, '< 7 jours'], [15, '< 15 jours'], [30, 'Tous']].map(([d, lbl]) => {
           const act = s.maxPriceAgeDays === d;
-          return `<button type="button" class="chip ${act ? 'active' : ''}" data-age="${d}" aria-pressed="${act}">${lbl}</button>`;
+          return `<button type="button" class="chip mint ${act ? 'active' : ''}" data-age="${d}" aria-pressed="${act}">${lbl}</button>`;
         }).join('')}
       </div>
     </div>
 
     <div class="card">
-      <div class="section-label">PROFIL RÉSERVOIR &amp; RENTABILITÉ DÉTOUR</div>
+      <div class="section-head-row">
+        ${icon('calculate', 18)}
+        <span class="section-label">PROFIL RÉSERVOIR &amp; RENTABILITÉ DÉTOUR</span>
+      </div>
+      <div class="muted" style="margin-bottom:8px">Octane déduit automatiquement le carburant consommé par le détour pour calculer votre gain net réel.</div>
       <div class="slider-panel">
         <div class="slider-header">
           <label for="prefTank">Volume moyen d'un plein</label>
@@ -136,28 +144,31 @@ export function renderVehicleTab() {
 
       <div class="slider-panel">
         <div class="slider-header">
-          <label for="prefConso">Consommation moyenne</label>
+          <label for="prefConso">Consommation moyenne du véhicule</label>
           <div class="inline-num-wrap">
             <input id="prefConsoNum" class="inline-num-input" type="number" min="2.5" max="25" step="0.1" value="${s.consumptionL100}" aria-label="Consommation en litres aux 100 km">
-            <span class="slider-val">L/100</span>
+            <span class="slider-val">L/100 km</span>
           </div>
         </div>
         <input id="prefConso" type="range" min="3" max="16" step="0.1" value="${s.consumptionL100}">
       </div>
 
       <div class="slider-panel">
-        <div class="section-label" style="color:var(--mint)">SEUIL DE RENTABILITÉ (${esc(fuel.shortLabel)})</div>
+        <div class="section-label" style="color:var(--mint)">SEUIL DE RENTABILITÉ POUR VOTRE VÉHICULE (${esc(fuel.shortLabel)})</div>
         <div id="breakEvenHost">${renderBreakEvenRowsHtml(s.tankFillLiters, s.consumptionL100, refPrice)}</div>
       </div>
     </div>
 
     ${Object.keys(state.nationalStats).length ? `
       <div class="card">
-        <div class="section-label">OBSERVATOIRE NATIONAL &amp; TENDANCES 7 / 30 JOURS</div>
-        <div class="muted" style="margin-bottom:8px">Calculé sur ${state.stations.length} stations françaises référencées</div>
+        <div class="section-head-row">
+          ${icon('queryStats', 18)}
+          <span class="section-label">OBSERVATOIRE NATIONAL &amp; TENDANCES 7 / 30 JOURS</span>
+        </div>
+        <div class="muted" style="margin-bottom:8px">Moyennes temps réel calculées sur ${state.stations.length} stations référencées en France.</div>
         ${primaryTrend ? `
           <div class="trend-advice-box ${primaryTrend.trend}">
-            <span>${primaryTrend.trend === 'down' ? '📉' : primaryTrend.trend === 'up' ? '📈' : '➖'} <strong>${esc(fuel.shortLabel)}</strong> : ${esc(primaryTrend.advice)}</span>
+            <span><strong>${esc(fuel.shortLabel)}</strong> : ${esc(primaryTrend.advice)}</span>
           </div>` : ''}
         ${FUEL_TYPES.map((f) => {
           const st = state.nationalStats[f.id];
@@ -174,8 +185,8 @@ export function renderVehicleTab() {
                 ${renderEuBadge(f)}
                 <div style="min-width:0">
                   <div style="font-size:13px;font-weight:700">${esc(f.displayName)}</div>
-                  <div class="muted" style="font-size:10.5px">${st.count} stations • Plancher ${Formatters.pricePerLiter(st.cheapestPrice)}</div>
-                  <div style="font-size:10.5px;color:var(--mint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">🏆 ${esc(st.cheapestLabel)}</div>
+                  <div class="muted" style="font-size:10.5px">${st.count} stations • Plancher : ${Formatters.pricePerLiter(st.cheapestPrice)}</div>
+                  <div style="font-size:10.5px;color:var(--mint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Moins cher France : ${esc(st.cheapestLabel)}</div>
                   ${tr ? `
                     <div class="pills-line" style="margin-top:4px;margin-bottom:0">
                       <span class="status-pill ${d7Cls}">7j : ${d7 > 0 ? '+' : ''}${d7.toFixed(1).replace('.', ',')} cts</span>
@@ -186,40 +197,38 @@ export function renderVehicleTab() {
               <div style="text-align:right;flex-shrink:0">
                 <div style="font-weight:900;font-size:14px">${Formatters.pricePerLiter(st.avg)}</div>
                 ${tr ? `<div style="margin-top:3px">${renderSparklineSvg(tr.series, f.color, 88, 24)}</div>` : ''}
-                ${st.hwySurchargeCents > 1 ? `<span class="status-pill pill-cobalt">Autoroute +${Math.round(st.hwySurchargeCents)} cts</span>` : ''}
+                ${st.hwySurchargeCents > 1 ? `<span class="status-pill pill-cobalt">Autoroute +${Math.round(st.hwySurchargeCents)} cts/L</span>` : ''}
               </div>
             </div>`;
         }).join('')}
       </div>` : ''}
 
     <div class="card">
-      <div class="section-label">APPARENCE &amp; SYNCHRONISATION</div>
-      <div class="chip-wrap" role="radiogroup" aria-label="Thème visuel">
-        ${[['dark', 'Cockpit Nuit'], ['light', 'Asphalte Jour'], ['system', 'Système']].map(([k, lbl]) => {
-          const act = s.theme === k;
-          return `<button type="button" role="radio" aria-checked="${act}" class="chip ${act ? 'active' : ''}" data-theme-pref="${k}">${lbl}</button>`;
-        }).join('')}
+      <div class="section-head-row" style="color:var(--muted)">
+        ${icon('info', 17)}
+        <span class="section-label" style="color:var(--muted)">À PROPOS</span>
       </div>
-      <div class="muted" style="margin-bottom:10px">
-        ${state.syncMeta
-          ? `Source : ${esc(state.syncMeta.source)} • ${state.syncMeta.stationCount} stations • Maj ${Formatters.freshness(state.syncMeta.lastSyncMs).toLowerCase()}`
-          : 'Flux officiel prix-carburants.gouv.fr'}
-      </div>
-      <button type="button" id="btnForceSyncSettings" class="btn-outline">🔄 Actualiser depuis prix-carburants.gouv.fr</button>
-    </div>
-
-    <div class="card">
-      <div class="section-label" style="color:var(--muted)">À PROPOS &amp; SOURCES DE DONNÉES</div>
-      <div class="muted" style="line-height:1.5">
-        <strong>Octane PWA</strong> — Optimiseur temps réel de pleins et de trajets.<br>
-        • Tarifs officiels : <a href="https://www.prix-carburants.gouv.fr/" target="_blank" rel="noopener">prix-carburants.gouv.fr</a> (Licence Ouverte Etalab 2.0) &amp; historique OpenDataSoft.<br>
-        • Cartographie &amp; enseignes : © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">contributeurs OpenStreetMap</a> (ODbL), <a href="https://geoservices.ign.fr/" target="_blank" rel="noopener">Plan IGN</a> &amp; Esri.<br>
-        • Géocodage &amp; calcul d’itinéraires : <a href="https://geoservices.ign.fr/" target="_blank" rel="noopener">IGN Géoplateforme</a>.
+      <div class="version-list">
+        <div class="version-row">
+          <span class="version-key">Version application</span>
+          <span class="version-val">Octane PWA v${esc(APP_VERSION)}</span>
+        </div>
+        <div class="version-row">
+          <span class="version-key">Thème</span>
+          <span class="version-val">${esc(THEME_NAME)}</span>
+        </div>
+        <div class="version-row">
+          <span class="version-key">Cache Service Worker</span>
+          <span class="version-val">${esc(SW_CACHE_VERSION)}</span>
+        </div>
+        <div class="version-row">
+          <span class="version-key">Moteur cartographique</span>
+          <span class="version-val">Leaflet 1.9.4</span>
+        </div>
       </div>
     </div>
   `;
 
-  // Branchement des contrôles (avec mise à jour en direct pendant le glissement — fix B17)
   root.querySelectorAll('[data-gfuel]').forEach((b) => {
     /** @type {HTMLElement} */ (b).onclick = () => {
       const fid = /** @type {HTMLElement} */ (b).dataset.gfuel || 'E10';
@@ -326,14 +335,4 @@ export function renderVehicleTab() {
       updateSettings({ consumptionL100: clamped }, () => onGlobalRefreshFn?.());
     };
   }
-
-  root.querySelectorAll('[data-theme-pref]').forEach((b) => {
-    /** @type {HTMLElement} */ (b).onclick = () => {
-      const th = /** @type {HTMLElement} */ (b).dataset.themePref || 'dark';
-      updateSettings({ theme: th }, () => onGlobalRefreshFn?.());
-    };
-  });
-
-  const btnForce = $('btnForceSyncSettings');
-  if (btnForce) btnForce.onclick = () => triggerSyncFn?.(true);
 }

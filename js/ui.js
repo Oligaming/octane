@@ -73,7 +73,7 @@ export function stationSubtitle(st) {
 export function renderFreshnessAlertPill(tsMs, now = Date.now()) {
   const tier = Formatters.freshnessTier(tsMs, now);
   if (tier === 'stale') {
-    return `<span class="status-pill pill-alert" title="Relevé de plus de 7 jours">⚠️ ${esc(Formatters.freshness(tsMs, now))}</span>`;
+    return `<span class="status-pill pill-alert" title="Relevé de plus de 7 jours">${esc(Formatters.freshness(tsMs, now))}</span>`;
   }
   if (tier === 'aging') {
     return `<span class="status-pill pill-caution" title="Relevé de plus de 3 jours">${esc(Formatters.freshness(tsMs, now))}</span>`;

@@ -1,5 +1,5 @@
 // @ts-check
-// === Onglet 1 : AUTOUR (DOM Input Persistant B1, États Chargement/Erreur B6, Filtre Ouvert A2, Fraîcheur A10, Délégation O12) ===
+// === Onglet 1 : AUTOUR (Icônes Icons.Rounded.* identiques à l'app Kotlin) ===
 
 import { FUEL_BY_ID, QUICK_CITIES, Formatters, getAvailablePrice } from '../engine.js';
 import { SERVICE_FILTERS } from '../services.js';
@@ -8,6 +8,7 @@ import { openNavigationToStation } from '../api.js';
 import { state, updateSettings, recomputeNearby, toggleFavorite } from '../state.js';
 import { attachAddressAutocomplete } from '../autocomplete.js';
 import { openDetailSheet } from './sheet.js';
+import { icon } from '../icons.js';
 import {
   $,
   esc,
@@ -51,12 +52,12 @@ function ensureAroundShellMounted() {
   root.innerHTML = `
     <div class="input-wrap">
       <div class="input-box">
-        <span style="color:var(--primary)" aria-hidden="true">🔍</span>
+        <span style="color:var(--primary);display:inline-flex" aria-hidden="true">${icon('search', 20)}</span>
         <input id="aroundCityInput" type="text" inputmode="search" enterkeyhint="search"
           placeholder="Rechercher une ville, adresse ou code postal…" autocomplete="off"
           role="combobox" aria-autocomplete="list" aria-expanded="false" aria-label="Rechercher une ville ou adresse">
-        <button type="button" id="btnClearCity" class="input-icon-btn hidden" style="color:var(--muted)" aria-label="Effacer la recherche">✕</button>
-        <button type="button" id="btnAroundGps" class="input-icon-btn" title="Autour de moi" aria-label="Me localiser par GPS">📍</button>
+        <button type="button" id="btnClearCity" class="input-icon-btn hidden" style="color:var(--muted)" aria-label="Effacer la recherche">${icon('clear', 18)}</button>
+        <button type="button" id="btnAroundGps" class="input-icon-btn" title="Autour de moi" aria-label="Me localiser par GPS">${icon('myLocation', 20)}</button>
       </div>
       <div id="aroundCitySuggestions" class="suggestions-list hidden"></div>
     </div>
@@ -106,7 +107,6 @@ function ensureAroundShellMounted() {
     }
   });
 
-  // Délégation unique pour tous les filtres / puces / boutons de `#aroundDynamicBody`
   dynBody.addEventListener('click', (e) => {
     const btn = /** @type {HTMLElement | null} */ (e.target)?.closest('button');
     if (!btn) return;
@@ -205,7 +205,7 @@ export function renderAroundTab() {
 
   const isLocatingHere = state.locatingGpsTarget === 'around';
   const btnGps = $('btnAroundGps');
-  if (btnGps) btnGps.textContent = isLocatingHere ? '⏳' : '📍';
+  if (btnGps) btnGps.innerHTML = isLocatingHere ? icon('refresh', 19, 'spin') : icon('myLocation', 20);
 
   const dynBody = /** @type {HTMLElement | null} */ ($('aroundDynamicBody'));
   if (!dynBody) return;
@@ -237,15 +237,15 @@ export function renderAroundTab() {
   } else if (state.stations.length === 0 && state.syncError) {
     listHtml = `
       <div class="empty-state">
-        <div style="font-size:26px;margin-bottom:8px" aria-hidden="true">📡</div>
+        <div style="color:var(--alert);margin-bottom:8px">${icon('localGasStation', 30)}</div>
         <div style="font-weight:700">Connexion impossible au flux officiel</div>
         <div class="muted" style="margin:6px 0 14px">${esc(state.syncError)}</div>
-        <button type="button" id="btnRetrySyncAround" class="btn-primary" style="max-width:240px">🔄 Réessayer maintenant</button>
+        <button type="button" id="btnRetrySyncAround" class="btn-primary" style="max-width:240px">${icon('refresh', 18)} <span>Réessayer maintenant</span></button>
       </div>`;
   } else if (matches.length === 0) {
     listHtml = `
       <div class="empty-state">
-        <div style="font-size:26px;margin-bottom:8px" aria-hidden="true">⛽</div>
+        <div style="color:var(--primary);margin-bottom:8px">${icon('localGasStation', 30)}</div>
         <div style="font-weight:700">Aucune station ${esc(fuel.shortLabel)} trouvée</div>
         <div class="muted" style="margin:6px 0 12px">Élargissez le rayon (25 ou 40 km) ou assouplissez les filtres actifs.</div>
         ${hasActiveFilters || state.settings.nearbyRadiusKm < 25
@@ -282,11 +282,16 @@ export function renderAroundTab() {
             ${renderTotem(m.entry.price, isBest)}
           </div>
           <div class="station-bottom">
-            <div class="muted">📍 ${Formatters.distanceKm(m.distanceKm)} • 🕒 ${Formatters.freshness(m.entry.ts, nowMs)}</div>
+            <div class="station-meta-line">
+              <span style="color:var(--alert);display:inline-flex">${icon('place', 14)}</span>
+              <strong style="color:var(--text)">${Formatters.distanceKm(m.distanceKm)}</strong>
+              <span style="display:inline-flex;margin-left:3px">${icon('schedule', 14)}</span>
+              <span>${Formatters.freshness(m.entry.ts, nowMs)}</span>
+            </div>
             <div class="station-actions">
               <span style="font-weight:700;color:${isBest ? 'var(--mint)' : 'var(--muted)'}">${state.settings.tankFillLiters}L : ${Formatters.currency(m.fullTankCost)}</span>
-              <button type="button" class="mini-btn ${isFav ? 'fav' : ''}" data-fav-st="${m.station.id}" title="Favori" aria-label="${isFav ? 'Retirer des favoris' : 'Ajouter aux favoris'}" aria-pressed="${isFav}">${isFav ? '★' : '☆'}</button>
-              <button type="button" class="mini-btn go" data-nav-st="${m.station.id}" title="Lancer le GPS" aria-label="Itinéraire GPS vers ${esc(m.station.brand)}">🧭</button>
+              <button type="button" class="mini-btn ${isFav ? 'fav' : ''}" data-fav-st="${m.station.id}" title="Favori" aria-label="${isFav ? 'Retirer des favoris' : 'Ajouter aux favoris'}" aria-pressed="${isFav}">${isFav ? icon('star', 19) : icon('starBorder', 19)}</button>
+              <button type="button" class="mini-btn go" data-nav-st="${m.station.id}" title="Lancer le GPS" aria-label="Itinéraire GPS vers ${esc(m.station.brand)}">${icon('directions', 19)}</button>
             </div>
           </div>
         </article>`;
@@ -300,7 +305,8 @@ export function renderAroundTab() {
     dynBody.innerHTML = `
       <div class="chip-row" data-row-key="cities">
         <button type="button" id="chipGpsCenter" class="chip cobalt ${state.usingGps ? 'active' : ''}" aria-pressed="${state.usingGps}">
-          ${isLocatingHere ? '⏳ Localisation…' : '📍 Autour de moi'}
+          <span style="color:var(--cobalt);display:inline-flex">${isLocatingHere ? icon('refresh', 15, 'spin') : icon('myLocation', 15)}</span>
+          <span>${isLocatingHere ? 'Localisation…' : 'Autour de moi'}</span>
         </button>
         ${QUICK_CITIES.map((c) => {
           const act = !state.usingGps && state.centerLabel.toLowerCase() === c.name.toLowerCase();
@@ -338,6 +344,7 @@ export function renderAroundTab() {
       </div>
 
       <div class="chip-row" data-row-key="sorts" role="group" aria-label="Ordre de tri">
+        <span class="row-lead-icon" aria-hidden="true">${icon('tune', 18)}</span>
         ${[
           ['SMART_SCORE', 'Compromis'],
           ['LOWEST_PRICE', 'Moins cher'],
@@ -350,10 +357,10 @@ export function renderAroundTab() {
       </div>
 
       <div class="chip-row" data-row-key="filters" role="group" aria-label="Filtres de stations">
-        <button type="button" class="chip mint ${state.nearbyOnlyOpenNow ? 'active' : ''}" id="fOpenNow" aria-pressed="${state.nearbyOnlyOpenNow}">🕒 Ouvert maintenant</button>
+        <button type="button" class="chip mint ${state.nearbyOnlyOpenNow ? 'active' : ''}" id="fOpenNow" aria-pressed="${state.nearbyOnlyOpenNow}">${icon('schedule', 15)} <span>Ouvert maintenant</span></button>
         <button type="button" class="chip ${state.nearbyOnly24h ? 'active' : ''}" id="f24h" aria-pressed="${state.nearbyOnly24h}">Automate 24/24</button>
         <button type="button" class="chip ${state.nearbyExcludeHighways ? 'active' : ''}" id="fNoHwy" aria-pressed="${state.nearbyExcludeHighways}">Hors autoroute</button>
-        <button type="button" class="chip ${state.nearbyFavOnly ? 'active' : ''}" id="fFav" aria-pressed="${state.nearbyFavOnly}">★ Favoris</button>
+        <button type="button" class="chip ${state.nearbyFavOnly ? 'active' : ''}" id="fFav" aria-pressed="${state.nearbyFavOnly}">${icon('star', 15)} <span>Favoris</span></button>
         ${SERVICE_FILTERS.map((sf) => {
           const act = state.nearbyServiceId === sf.id;
           return `<button type="button" class="chip ${act ? 'active' : ''}" data-srv="${sf.id}" aria-pressed="${act}">${esc(sf.label)}</button>`;
