@@ -1,6 +1,7 @@
 // @ts-check
 // === Normalisation Pure du Flux Gouvernemental & Répertoire Enseignes (Worker + Tests) ===
 
+import { validPoint } from './config.js';
 import { encodeServicesMask } from './services.js';
 import { parseCompactHours } from './hours.js';
 
@@ -61,6 +62,7 @@ export function resolveBrand(id, address, city, isHighway, brandMap) {
   const hit = brandMap.get(id);
   if (hit && hit.brand) return hit.brand;
   const u = (address || '').toUpperCase();
+  if (/\b(?:RUE|AVENUE|AV|BOULEVARD|BD|PLACE|ROUTE|ALL[EÉ]E)\b.*\bLECLERC\b|\bCARREFOUR (?:D[EU]|DES|DE LA|DU|D['’])\b/.test(u) && !/\b(?:STATION|CENTRE)\b/.test(u)) return city ? `Station ${city}` : 'Station-service';
   if (/\bLECLERC\b/.test(u)) return 'E.Leclerc';
   if (/\bINTERMARCH/.test(u)) return 'Intermarché';
   if (/\bNETTO\b/.test(u)) return 'Netto';
@@ -117,11 +119,12 @@ export function parseShortages(raw) {
  * @param {Map<number, { brand: string, lat: number | null, lon: number | null }>} brandMap
  */
 export function normalizeGouvRecords(records, brandMap) {
-  const stations = [];
+  const byId = new Map();
   for (let i = 0; i < records.length; i++) {
     const rec = records[i];
+    if (!rec || !validPoint(rec.geom)) continue;
     const id = Number(rec.id);
-    if (!id || !rec.geom) continue;
+    if (!Number.isSafeInteger(id) || id < 1) continue;
     let lat = Number(rec.geom.lat);
     let lon = Number(rec.geom.lon);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || (Math.abs(lat) < 0.1 && Math.abs(lon) < 0.1)) continue;
@@ -157,7 +160,8 @@ export function normalizeGouvRecords(records, brandMap) {
     add('E85', rec.e85_prix, rec.e85_maj);
     add('GPLC', rec.gplc_prix, rec.gplc_maj);
 
-    if (countPrices === 0) continue;
+    const shortages = parseShortages(rec.carburants_rupture_temporaire);
+    if (countPrices === 0 && !shortages.length) continue;
 
     const isHighway = String(rec.pop || '').toUpperCase() === 'A';
     const rawServices = Array.isArray(rec.services_service) ? rec.services_service : [];
@@ -172,7 +176,15 @@ export function normalizeGouvRecords(records, brandMap) {
     const city = String(rec.ville || '').trim();
     const cp = String(rec.cp || '').trim();
 
-    stations.push({
+    const previous = byId.get(id);
+    const latest = entries => Math.max(0, ...Object.values(entries).map(e => e.ts));
+    const preferPrevious = previous && latest(previous.prices) > latest(prices);
+    if (previous) {
+      for (const [fuel, entry] of Object.entries(previous.prices)) {
+        if (!prices[fuel] || prices[fuel].ts < entry.ts) prices[fuel] = entry;
+      }
+    }
+    byId.set(id, preferPrevious ? { ...previous, prices } : {
       id,
       brand: resolveBrand(id, address, city, isHighway, brandMap),
       address,
@@ -183,10 +195,10 @@ export function normalizeGouvRecords(records, brandMap) {
       isHighway,
       is24h,
       prices,
-      shortages: parseShortages(rec.carburants_rupture_temporaire),
+      shortages,
       servicesMask,
       hours: parsedHours.days
     });
   }
-  return stations;
+  return [...byId.values()];
 }

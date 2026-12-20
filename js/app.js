@@ -1,7 +1,9 @@
 // @ts-check
 // === Orchestrateur Principal — OCTANE PWA ===
 
-import { FUEL_TYPES, Formatters } from './engine.js';
+import { fuelChange } from './config.js';
+import { initLibrary, refreshLibrary } from './views/library.js';
+import { FUEL_TYPES, Formatters, computeNationalStats } from './engine.js';
 import {
   loadCachedStations,
   fetchLiveStationsFromGouv,
@@ -10,18 +12,18 @@ import {
 } from './api.js';
 import {
   state,
-  setStationsDataset,
+  setStationsDataset, checkAlerts, setCenter,
   applyTheme,
   updateSettings,
   recomputeNearby,
   recomputeRoute
 } from './state.js';
-import { $, esc, showToast, renderEuBadge, preserveChipRowScroll } from './ui.js';
-import { initAroundView, renderAroundTab } from './views/around.js';
-import { initRouteView, renderRouteTab, syncRouteInputValues } from './views/route.js';
+import { $, esc, showToast, renderEuBadge, preserveChipRowScroll, setListContent, setupChoiceKeys } from './ui.js';
+import { initAroundView, renderAroundTab, clearAroundInput } from './views/around.js';
+import { initRouteView, renderRouteTab, syncRouteInputValues, invalidateRoute } from './views/route.js';
 import { initMapView, renderMapTab } from './views/map.js';
 import { initVehicleView, renderVehicleTab } from './views/vehicle.js';
-import { initDetailSheet, renderDetailSheet } from './views/sheet.js';
+import { initDetailSheet, renderDetailSheet, closeDetailSheet } from './views/sheet.js';
 
 // === En-tête & Ruban Motorisation (ARIA tablist + échange intelligent carburant secondaire) ===
 export function renderStatusTextOnly() {
@@ -29,10 +31,12 @@ export function renderStatusTextOnly() {
   if (!txt) return;
   if (state.isSyncing) {
     txt.textContent = 'Synchronisation prix-carburants.gouv.fr…';
+  } else if (state.syncError) {
+    txt.textContent = state.syncMeta ? 'Cache · ' + Formatters.freshness(state.syncMeta.lastSyncMs) : 'Prix indisponibles';
   } else if (state.syncMeta) {
     txt.textContent = `${state.stations.length} stations • Maj ${Formatters.freshness(state.syncMeta.lastSyncMs).toLowerCase()}`;
   } else {
-    txt.textContent = 'Prix officiels en direct';
+    txt.textContent = state.initialLoadPending ? 'Chargement des prix…' : 'Prix indisponibles';
   }
 }
 
@@ -41,21 +45,25 @@ export function renderHeader() {
   const icon = $('refreshIcon');
   if (dot) dot.classList.toggle('syncing', state.isSyncing);
   if (icon) icon.classList.toggle('spin', state.isSyncing);
+  dot?.classList.toggle('offline', Boolean(state.syncError));
+  refreshLibrary();
   renderStatusTextOnly();
 
   const banner = $('syncBanner');
   const bannerTxt = $('syncBannerText');
   const bannerAct = $('btnBannerAction');
   if (banner && bannerTxt) {
-    if (state.swUpdateReg?.waiting) {
-      bannerTxt.textContent = 'Une nouvelle version d’Octane est prête.';
+    if (state.bannerDismissed) {
+      banner.classList.add('hidden');
+    } else if (state.swUpdateReg?.waiting) {
+      bannerTxt.textContent = 'Mise à jour disponible. Le rechargement effacera le trajet en cours.';
       if (bannerAct) {
         bannerAct.textContent = 'Mettre à jour';
         bannerAct.classList.remove('hidden');
       }
       banner.classList.remove('hidden');
-    } else if (state.syncError) {
-      bannerTxt.textContent = state.syncError;
+    } else if (state.syncError || state.storageError || state.syncMeta?.cacheFailed) {
+      bannerTxt.textContent = state.syncError || (state.storageError ? 'Stockage indisponible. Réglages temporaires.' : 'Impossible de sauvegarder les nouveaux prix hors ligne.');
       if (bannerAct) bannerAct.classList.add('hidden');
       banner.classList.remove('hidden');
     } else {
@@ -68,7 +76,7 @@ export function renderHeader() {
   ribbon.classList.toggle('hidden', state.tab === 'vehicle');
   if (state.tab !== 'vehicle') {
     preserveChipRowScroll(ribbon.parentElement || ribbon, () => {
-      ribbon.innerHTML = FUEL_TYPES.map((f) => {
+      setListContent(ribbon, FUEL_TYPES.map((f) => {
         const sel = state.settings.primaryFuel === f.id;
         const sec = state.settings.secondaryFuel === f.id;
         const avg = state.nationalStats[f.id]?.avg;
@@ -81,7 +89,7 @@ export function renderHeader() {
               ${avg ? `<div class="fuel-pill-avg">Moy. ${Formatters.pricePerLiter(avg)}</div>` : ''}
             </div>
           </button>`;
-      }).join('');
+      }).join(''));
     });
   }
 }
@@ -96,10 +104,14 @@ export function renderActiveTab(forceMapFit = false) {
   else if (state.tab === 'vehicle') renderVehicleTab();
 }
 
-function refreshAllViews() {
+function refreshAllViews(keepSheet = false) {
   renderHeader();
   renderActiveTab(false);
-  if (state.detailStation) renderDetailSheet();
+  if (state.detailStation && !keepSheet) renderDetailSheet();
+  if (!state.detailStation && document.body.classList.contains('modal-open')) {
+    closeDetailSheet();
+    showToast('Cette station ne figure plus dans le relevé.');
+  }
 }
 
 /**
@@ -117,33 +129,72 @@ export function switchTab(tab) {
   renderActiveTab(true);
 }
 
+let retryAt = 0;
+let retryDelay = 60000;
+let syncId = 0;
+let lastCheck = 0;
+let trendCheck = 0;
+async function refreshTrends() {
+  if (Date.now() - trendCheck < 600000) return;
+  trendCheck = Date.now();
+  try {
+    const trends = await fetchNationalPriceTrends();
+    state.priceTrends = trends;
+  } catch {
+    if (Date.now() - (state.priceTrends?.fetchedAt || 0) >= 4 * 3600000) state.priceTrends = null;
+  }
+  if (state.tab === 'vehicle') renderVehicleTab();
+}
+
+function applyDataset(payload, fromCache = false) {
+  setStationsDataset(payload.stations, payload.nationalStats, payload.meta);
+  state.initialLoadPending = false;
+  // Une ancienne copie locale ne doit pas réintroduire une rupture déjà résolue.
+  const events = fromCache ? [] : checkAlerts();
+  recomputeNearby();
+  recomputeRoute();
+  if (events.length) showToast(events.length === 1
+    ? (events[0].restocked ? 'Retour en stock · ' : 'Prix en baisse · ') + events[0].name
+    : events.length + ' nouvelles alertes');
+  return events.length;
+}
+
 // === Synchronisation Temps Réel (Web Worker O2) ===
 /**
  * @param {boolean} [force]
  */
 export async function syncLiveStations(force = false) {
   if (state.isSyncing) return;
-  if (!force && state.syncMeta && state.stations.length > 0 && (Date.now() - state.syncMeta.lastSyncMs) < 5 * 60000) {
+  if (!force && retryAt > Date.now()) return;
+  if (!force && navigator.onLine === false) {
+    state.initialLoadPending = false;
+    state.syncError = 'Hors connexion.' + (state.stations.length ? ' Dernier relevé conservé.' : '');
+    refreshAllViews();
     return;
   }
+  if (!force && !state.syncError && state.syncMeta && state.stations.length > 0 && (Date.now() - state.syncMeta.lastSyncMs) < 5 * 60000) {
+    return;
+  }
+  syncId++;
   state.isSyncing = true;
-  state.syncError = null;
+  state.bannerDismissed = false;
   renderHeader();
   if (state.stations.length === 0) renderActiveTab(false);
 
   try {
     const payload = await fetchLiveStationsFromGouv();
-    setStationsDataset(payload.stations, payload.nationalStats, payload.meta);
-    state.initialLoadPending = false;
-    recomputeNearby();
-    recomputeRoute();
-    if (force) showToast(`${payload.stations.length} stations mises à jour en direct`);
+    if (!payload?.stations?.length) throw new Error('Données indisponibles.');
+    retryAt = 0;
+    retryDelay = 60000;
+    state.syncError = null;
+    const alertCount = applyDataset(payload);
+    if (force && !alertCount) showToast(payload.stations.length + ' stations actualisées');
   } catch (err) {
     state.initialLoadPending = false;
-    state.syncError = state.stations.length
-      ? 'Hors-ligne : affichage du cache local prix-carburants.gouv.fr.'
-      // @ts-ignore
-      : (err?.message || 'Impossible de joindre prix-carburants.gouv.fr.');
+    state.syncError = (navigator.onLine === false ? 'Hors connexion.' : err.message || 'Échec de la synchronisation.')
+      + (state.stations.length ? ' Dernier relevé conservé.' : '');
+    retryAt = Date.now() + retryDelay;
+    retryDelay = Math.min(15 * 60000, retryDelay * 2);
   } finally {
     state.isSyncing = false;
     refreshAllViews();
@@ -161,22 +212,22 @@ export function requestGps(target) {
   }
   if (state.locatingGpsTarget) return;
 
+  if (target === 'origin') invalidateRoute();
+  const request = ++state.locationSeq;
   state.locatingGpsTarget = target;
   renderActiveTab(false);
 
   navigator.geolocation.getCurrentPosition(
     async (pos) => {
+      if (state.locationSeq !== request) return;
       const lat = pos.coords.latitude;
       const lon = pos.coords.longitude;
       state.locatingGpsTarget = null;
 
       // Applique immédiatement les coordonnées sans attendre le géocodage inverse (fix B20)
       if (target === 'around') {
-        state.center = { lat, lon };
-        state.centerLabel = 'Ma position GPS';
-        state.usingGps = true;
-        state.nearbyDisplayLimit = 40;
-        recomputeNearby();
+        setCenter({lat, lon}, 'Ma position GPS', 'Ma position GPS', true);
+        clearAroundInput();
       } else {
         state.originPoint = { lat, lon };
         state.originText = 'Ma position GPS';
@@ -186,21 +237,21 @@ export function requestGps(target) {
       }
       renderActiveTab(false);
 
+      const revision = state.locationSeq;
       const city = await reverseGeocode(lat, lon);
-      if (city) {
-        if (target === 'around' && state.usingGps && Math.abs(state.center.lat - lat) < 1e-5) {
-          state.centerLabel = city;
-          renderActiveTab(false);
-        } else if (target === 'origin' && state.originPoint && Math.abs(state.originPoint.lat - lat) < 1e-5) {
-          state.originText = city;
-          syncRouteInputValues();
-        }
-        showToast(`Position détectée : ${city}`);
-      } else {
-        showToast('Position GPS appliquée');
+      const p = target === 'around' ? state.center : state.originPoint;
+      if (revision !== state.locationSeq || p?.lat !== lat || p?.lon !== lon) return;
+      if (city && target === 'around') {
+        state.centerLabel = state.centerAddress = city;
+        renderActiveTab(false);
+      } else if (city && target === 'origin') {
+        state.originText = city;
+        syncRouteInputValues();
       }
+      showToast(city ? 'Position détectée · ' + city : 'Position GPS appliquée');
     },
     (err) => {
+      if (state.locationSeq !== request) return;
       state.locatingGpsTarget = null;
       renderActiveTab(false);
       if (err.code === 1) {
@@ -228,9 +279,11 @@ async function bootstrap() {
   });
 
   // Initialisation des sous-vues modulaires
+  initLibrary(refreshAllViews);
+  setupChoiceKeys();
   initAroundView({ requestGps, syncLiveStations, onGlobalRefresh: refreshAllViews });
   initRouteView({ requestGps, switchTab, onGlobalRefresh: refreshAllViews });
-  initMapView({ onAreaSearched: () => { if (state.tab !== 'map') renderAroundTab(); } });
+  initMapView({ onAreaSearched: () => { clearAroundInput(); if (state.tab !== 'map') renderAroundTab(); } });
   initVehicleView({ onGlobalRefresh: refreshAllViews });
   initDetailSheet({ switchTab, onStateChanged: refreshAllViews });
 
@@ -242,10 +295,7 @@ async function bootstrap() {
       if (!btn) return;
       const fuelId = btn.getAttribute('data-fuel');
       if (!fuelId || fuelId === state.settings.primaryFuel) return;
-      const nextSecondary = state.settings.secondaryFuel === fuelId
-        ? state.settings.primaryFuel
-        : state.settings.secondaryFuel;
-      updateSettings({ primaryFuel: fuelId, secondaryFuel: nextSecondary }, refreshAllViews);
+      updateSettings(fuelChange(state.settings, fuelId), refreshAllViews);
     });
   }
 
@@ -262,16 +312,17 @@ async function bootstrap() {
   const btnCloseBanner = $('btnCloseBanner');
   if (btnCloseBanner) {
     btnCloseBanner.onclick = () => {
-      state.syncError = null;
-      state.swUpdateReg = null;
+      state.bannerDismissed = true;
       renderHeader();
     };
   }
 
+  let updateRequested = false;
   const btnBannerAct = $('btnBannerAction');
   if (btnBannerAct) {
     btnBannerAct.onclick = () => {
       if (state.swUpdateReg?.waiting) {
+        updateRequested = true;
         state.swUpdateReg.waiting.postMessage({ type: 'SKIP_WAITING' });
       }
     };
@@ -306,53 +357,52 @@ async function bootstrap() {
   /** @type {ServiceWorkerRegistration | null} */
   let swRegistration = null;
   if ('serviceWorker' in navigator) {
-    const hadController = Boolean(navigator.serviceWorker.controller);
-
-    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
       swRegistration = reg;
-      reg.update().catch(() => {});
-      if (reg.waiting) {
-        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-      }
-      reg.addEventListener('updatefound', () => {
-        const installing = reg.installing;
-        if (!installing) return;
-        installing.addEventListener('statechange', () => {
-          if (installing.state === 'installed' && reg.waiting) {
-            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-          }
-        });
-      });
-    }).catch(() => {});
-
-    let refreshingSw = false;
+      const offer = () => {
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          state.swUpdateReg = reg;
+          state.bannerDismissed = false;
+          renderHeader();
+        }
+      };
+      const watch = () => reg.installing?.addEventListener('statechange', offer);
+      offer();
+      watch();
+      reg.addEventListener('updatefound', watch);
+    }).catch(() => { state.storageError = true; renderHeader(); });
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadController || refreshingSw) return;
-      refreshingSw = true;
-      window.location.reload();
+      if (updateRequested) window.location.reload();
+      else { state.swUpdateReg = null; renderHeader(); }
     });
   }
 
-  // Rafraîchissement périodique du libellé "Maj il y a X min" + auto-sync & vérif SW au retour dans l'app
-  setInterval(() => {
+  function tick() {
+    if (document.visibilityState !== 'visible') return;
     renderStatusTextOnly();
-    if (document.visibilityState === 'visible' && state.syncMeta && (Date.now() - state.syncMeta.lastSyncMs) >= 10 * 60000) {
-      syncLiveStations(false);
+    if (Math.floor(Date.now() / 60000) !== lastCheck) {
+      lastCheck = Math.floor(Date.now() / 60000);
+      state.nationalStats = computeNationalStats(state.stations);
+      recomputeNearby();
+      recomputeRoute('ifChanged');
+      refreshAllViews();
     }
-  }, 60000);
-
+    refreshTrends();
+    if (!state.syncMeta || state.syncError || Date.now() - state.syncMeta.lastSyncMs >= 600000) syncLiveStations();
+  }
+  const clock = () => setTimeout(() => { tick(); clock(); }, 60010 - Date.now() % 60000);
+  clock();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      renderStatusTextOnly();
       swRegistration?.update().catch(() => {});
-      if (!state.syncMeta || (Date.now() - state.syncMeta.lastSyncMs) >= 10 * 60000) {
-        syncLiveStations(false);
-      }
+      tick();
     }
   });
-
-  window.addEventListener('online', () => {
-    syncLiveStations(false);
+  window.addEventListener('online', () => { retryAt = 0; tick(); });
+  window.addEventListener('offline', () => {
+    state.syncError = 'Hors connexion.' + (state.stations.length ? ' Derniers prix conservés.' : '');
+    state.bannerDismissed = false;
+    refreshAllViews();
   });
 
   renderHeader();
@@ -360,22 +410,12 @@ async function bootstrap() {
 
   // 1. Chargement instantané du cache IndexedDB via le Worker (< 40 ms)
   const cached = await loadCachedStations();
-  if (cached && Array.isArray(cached.stations) && cached.stations.length) {
-    setStationsDataset(cached.stations, cached.nationalStats, cached.meta);
-    state.initialLoadPending = false;
-    recomputeNearby();
-    recomputeRoute();
+  if (navigator.onLine === false) state.syncError = 'Hors connexion.';
+  if (!syncId && cached?.stations?.length) {
+    applyDataset(cached, true);
     refreshAllViews();
   }
-
-  // 2. Synchronisation en direct + tendances historiques 7/30j en parallèle (non bloquant)
-  fetchNationalPriceTrends(false).then((trends) => {
-    if (trends) {
-      state.priceTrends = trends;
-      if (state.tab === 'vehicle') renderVehicleTab();
-    }
-  }).catch(() => {});
-
+  refreshTrends();
   await syncLiveStations(false);
 }
 

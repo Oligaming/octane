@@ -11,7 +11,8 @@ import {
   fetchStationPriceHistory,
   gpsActionLabel
 } from '../api.js';
-import { state, toggleFavorite } from '../state.js';
+import { LIMITS } from '../config.js';
+import { state, toggleFavorite, watchStation } from '../state.js';
 import { icon } from '../icons.js';
 import {
   $,
@@ -33,6 +34,10 @@ let switchTabCallback = null;
 let refreshCallback = null;
 let sheetGlobalWired = false;
 let historyLoadSeq = 0;
+let fromResults = true;
+let currentHistory = null;
+let historyAt = 0;
+let lastStationId = null;
 
 /**
  * @param {{ switchTab: (tab: string) => void, onStateChanged: () => void }} deps
@@ -52,14 +57,14 @@ export function initDetailSheet(deps) {
   });
 
   document.addEventListener('keydown', (e) => {
-    if (!state.detailStation) return;
+    if (!state.detailStation || $('library')?.open) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       closeDetailSheet();
       return;
     }
     if (e.key === 'Tab') {
-      const focusables = sheet.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      const focusables = sheet.querySelectorAll('button:not([disabled]), input:not([disabled]), summary, [tabindex]:not([tabindex="-1"])');
       if (!focusables.length) return;
       const first = /** @type {HTMLElement} */ (focusables[0]);
       const last = /** @type {HTMLElement} */ (focusables[focusables.length - 1]);
@@ -115,12 +120,18 @@ export function initDetailSheet(deps) {
 }
 
 /** @param {any} station */
-export function openDetailSheet(station) {
+export function openDetailSheet(station, results = true) {
+  fromResults = results;
+  currentHistory = null;
+  historyAt = Date.now();
+  lastStationId = station?.id;
   if (!station) return;
   lastFocusedBeforeSheet = /** @type {HTMLElement | null} */ (document.activeElement);
   state.detailStation = station;
   state.detailSimLiters = state.settings.tankFillLiters;
   document.body.classList.add('modal-open');
+  $('app').inert = true;
+  $('detailSheet').scrollTop = 0;
   renderDetailSheet();
   const overlay = $('detailOverlay');
   if (overlay) overlay.classList.remove('hidden');
@@ -133,11 +144,12 @@ export function closeDetailSheet() {
   state.detailStation = null;
   historyLoadSeq++;
   document.body.classList.remove('modal-open');
+  $('app').inert = false;
   const overlay = $('detailOverlay');
   if (overlay) overlay.classList.add('hidden');
-  if (lastFocusedBeforeSheet && typeof lastFocusedBeforeSheet.focus === 'function') {
-    lastFocusedBeforeSheet.focus();
-  }
+  const restore = lastFocusedBeforeSheet?.isConnected && lastFocusedBeforeSheet !== document.body && !lastFocusedBeforeSheet.closest('dialog')
+    ? lastFocusedBeforeSheet : document.querySelector('.tab-view.active .station-open[data-open-st="' + lastStationId + '"]') || $('btnAlerts');
+  restore?.focus({ preventScroll: true });
   lastFocusedBeforeSheet = null;
 }
 
@@ -174,13 +186,14 @@ async function loadStationHistoryIntoSheet(stationId) {
       <div class="slider-panel" style="margin-top:10px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
           <div>
-            <div class="section-label" style="margin-bottom:2px">HISTORIQUE 30 JOURS (${esc(meta.shortLabel)})</div>
-            <div class="muted">${pts.length} relevés • <strong style="color:${diffColor}">${sign}${diffCts.toFixed(1).replace('.', ',')} cts/L</strong> sur la période</div>
+            <div class="section-label" style="margin-bottom:2px">HISTORIQUE (${esc(meta.shortLabel)})</div>
+            <div class="muted">${pts[0].day} au ${pts.at(-1).day} · ${pts.length} relevés • <strong style="color:${diffColor}">${sign}${diffCts.toFixed(1).replace('.', ',')} cts/L</strong> sur la période</div>
           </div>
           ${renderSparklineSvg(pts, meta.color, 118, 32)}
         </div>
       </div>`;
-  } catch (_) { /* ignore */ }
+    currentHistory = host.innerHTML;
+  } catch (_) { /* L’historique est facultatif. */ }
 }
 
 export function renderDetailSheet() {
@@ -188,6 +201,10 @@ export function renderDetailSheet() {
   const sheet = $('detailSheet');
   if (!st || !sheet) return;
 
+  const focused = document.activeElement;
+  const focusKey = sheet.contains(focused) ? focused.id || (focused.tagName === 'SUMMARY' ? 'hoursSummary' : null) : null;
+  const expanded = !!sheet.querySelector('details[open]');
+  const y = sheet.scrollTop;
   const isFav = state.settings.favorites.includes(st.id);
   const openInfo = evaluateOpenStatus(st);
   const weekly = formatWeeklySchedule(st);
@@ -203,7 +220,7 @@ export function renderDetailSheet() {
   const simFuelMeta = simFuelId ? FUEL_BY_ID[simFuelId] : FUEL_BY_ID[state.settings.primaryFuel];
   const natAvg = simFuelId ? state.nationalStats[simFuelId]?.avg : null;
 
-  const isRouteCtx = (state.tab === 'route' || (state.tab === 'map' && state.mapRouteMode)) && Boolean(state.routeOptimization);
+  const isRouteCtx = fromResults && (state.tab === 'route' || (state.tab === 'map' && state.mapRouteMode)) && Boolean(state.routeOptimization);
   const corridorMatch = isRouteCtx
     ? state.routeOptimization?.stations?.find((/** @type {any} */ x) => x.station.id === st.id)
     : null;
@@ -249,11 +266,13 @@ export function renderDetailSheet() {
       <button type="button" id="btnSheetMap" class="btn-outline">${icon('map', 18)} <span>Voir carte</span></button>
     </div>
 
-    <div class="section-label">TARIFS EN DIRECT (PRIX-CARBURANTS.GOUV.FR)</div>
+    <div class="section-label">Tarifs · ${esc(Formatters.freshness(state.syncMeta?.lastSyncMs))}</div>
+    <p class="muted">Activez le suivi d’un carburant pour ses baisses de prix et retours en stock à la synchronisation.</p>
     ${FUEL_TYPES.map((f) => {
       const e = st.prices?.[f.id];
       const shortage = (st.shortages || []).includes(f.id);
-      if (!e && !shortage) return '';
+      const watched = state.settings.watches.some(w => w.id === st.id && w.fuel === f.id);
+      if (!e && !shortage && !watched) return '';
       const isPrimary = f.id === state.settings.primaryFuel;
       const isSecondary = f.id === state.settings.secondaryFuel;
       const freshAlert = e ? renderFreshnessAlertPill(e.ts) : '';
@@ -267,10 +286,11 @@ export function renderDetailSheet() {
                 ${isPrimary ? '<span class="status-pill pill-primary">VOTRE MOTEUR</span>' : (isSecondary ? '<span class="status-pill pill-cobalt">2e</span>' : '')}
                 ${freshAlert}
               </div>
+              <button type="button" class="watch-btn" id="watch${f.id}" data-watch="${f.id}" aria-label="Suivre ${esc(f.shortLabel)}" aria-pressed="${watched}">${watched ? '✓ Alerte active' : '+ Suivre'}</button>
               ${e ? `<div class="muted" style="font-size:11px">Relevé : ${esc(Formatters.freshness(e.ts))}</div>` : ''}
             </div>
           </div>
-          ${shortage ? `<span class="status-pill pill-alert">RUPTURE</span>` : renderTotem(e.price, isPrimary)}
+          ${shortage ? `<span class="status-pill pill-alert">RUPTURE</span>` : e ? renderTotem(e.price, isPrimary) : 'Prix NC'}
         </div>`;
     }).join('')}
 
@@ -280,15 +300,15 @@ export function renderDetailSheet() {
           <label for="simSlider">SIMULATEUR DE PLEIN (${esc(simFuelMeta.shortLabel)})</label>
           <span id="simOutVal" class="slider-val" style="color:var(--mint)">${state.detailSimLiters} L = ${Formatters.currency(state.detailSimLiters * simEntry.price)}</span>
         </div>
-        <input id="simSlider" type="range" min="10" max="100" step="1" value="${state.detailSimLiters}">
+        <input id="simSlider" type="range" min="${LIMITS.tank[0]}" max="${LIMITS.tank[1]}" step="1" value="${state.detailSimLiters}">
         <div id="simNatDelta" style="font-size:11.5px;margin-top:4px"></div>
       </div>` : ''}
 
-    <div id="sheetHistoryHost"></div>
+    <div id="sheetHistoryHost">${currentHistory || ''}</div>
 
     ${weekly.length ? `
-      <details class="hours-details" style="margin-top:10px">
-        <summary class="section-label" style="cursor:pointer;color:var(--muted);margin:0">HORAIRES HEBDOMADAIRES (${esc(openInfo.shortLabel)})</summary>
+      <details class="hours-details" ${expanded ? 'open' : ''} style="margin-top:10px">
+        <summary id="hoursSummary" class="section-label" style="cursor:pointer;color:var(--muted);margin:0">HORAIRES HEBDOMADAIRES (${esc(openInfo.shortLabel)})</summary>
         <div class="hours-table">
           ${weekly.map((row) => `
             <div class="hours-row ${row.isToday ? 'today' : ''}">
@@ -304,6 +324,23 @@ export function renderDetailSheet() {
         ${services.map((srv) => `<span class="chip static-chip">${esc(srv)}</span>`).join('')}
       </div>` : ''}
   `;
+
+  sheet.scrollTop = y;
+  if (focusKey) ($(focusKey) || $('btnSheetClose'))?.focus({ preventScroll: true });
+  if (Date.now() - historyAt >= 4 * 3600000) {
+    historyAt = Date.now();
+    currentHistory = null;
+    $('sheetHistoryHost').innerHTML = '';
+    loadStationHistoryIntoSheet(st.id);
+  }
+  sheet.querySelectorAll('[data-watch]').forEach(btn => btn.onclick = () => {
+    watchStation(st, btn.dataset.watch);
+    refreshCallback?.(true);
+    const enabled = state.settings.watches.some(w => w.id === st.id && w.fuel === btn.dataset.watch);
+    btn.textContent = enabled ? '✓ Alerte active' : '+ Suivre';
+    btn.setAttribute('aria-pressed', String(enabled));
+    showToast(state.storageError ? 'Stockage indisponible' : enabled ? 'Alerte activée pour cette station' : 'Alerte désactivée');
+  });
 
   const updateSimDeltaText = () => {
     const deltaEl = $('simNatDelta');
@@ -326,8 +363,12 @@ export function renderDetailSheet() {
   if (btnFav) {
     btnFav.onclick = () => {
       toggleFavorite(st.id, () => {
-        renderDetailSheet();
-        if (refreshCallback) refreshCallback();
+        const active = state.settings.favorites.includes(st.id);
+        btnFav.setAttribute('aria-pressed', String(active));
+        btnFav.setAttribute('aria-label', active ? 'Retirer des favoris' : 'Ajouter aux favoris');
+        btnFav.classList.toggle('fav', active);
+        btnFav.innerHTML = icon(active ? 'star' : 'starBorder', 20);
+        refreshCallback?.(true);
       });
     };
   }
@@ -358,9 +399,11 @@ export function renderDetailSheet() {
   const btnMap = $('btnSheetMap');
   if (btnMap) {
     btnMap.onclick = () => {
-      const preserveRouteMode = state.tab === 'map'
-        ? state.mapRouteMode
-        : (state.tab === 'route' && Boolean(state.routeOptimization));
+      const preserveRouteMode = Boolean(corridorMatch);
+      if (!preserveRouteMode && !state.nearbyMatches.some(m => m.station.id === st.id)) {
+        showToast('Station hors de la zone ou des filtres actuels');
+        return;
+      }
       closeDetailSheet();
       state.mapFocusedStation = st;
       state.mapRouteMode = preserveRouteMode;

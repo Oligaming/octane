@@ -1,17 +1,13 @@
 // @ts-check
 // === Couche API Temps Réel, Pont Web Worker, Géocodage Géoplateforme, Détours IGN & Historique 7/30j ===
 
-import { parseBrandTsv, normalizeGouvRecords } from './normalizer.js';
-import { computeNationalStats } from './engine.js';
-
-const ECONOMIE_EXPORT_URL =
-  'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/exports/json' +
-  '?select=id,cp,pop,adresse,ville,geom,gazole_prix,gazole_maj,e10_prix,e10_maj,sp98_prix,sp98_maj,sp95_prix,sp95_maj,e85_prix,e85_maj,gplc_prix,gplc_maj,carburants_rupture_temporaire,horaires_automate_24_24,horaires,services_service';
+import { fetchDataset } from './dataset.js';
+import { validPoint } from './config.js';
 
 const HISTORY_BASE_URL =
   'https://public.opendatasoft.com/api/explore/v2.1/catalog/datasets/prix-des-carburants-j-1/records';
 
-const TRENDS_STORAGE_KEY = 'octane_price_trends_v1';
+const TRENDS_STORAGE_KEY = 'octane_price_trends_v2';
 
 // === Timeout couvrant les en-têtes ET la lecture complète du corps (fix B5) ===
 /**
@@ -128,25 +124,12 @@ export async function loadCachedStations() {
 
 export async function fetchLiveStationsFromGouv() {
   if (!workerFailed && typeof Worker !== 'undefined') {
-    return await callDataWorker('SYNC_LIVE', 32000);
+    try { return await callDataWorker('SYNC_LIVE', 35000); }
+    catch (err) { if (!workerFailed) throw err; }
   }
-  // Repli sans Worker
-  const [tsvTxt, records] = await Promise.all([
-    fetchReadWithTimeout('./data/station_brands.tsv', (r) => r.text(), {}, 10000).catch(() => ''),
-    fetchJson(ECONOMIE_EXPORT_URL, { headers: { Accept: 'application/json' } }, 28000)
-  ]);
-  const brandMap = parseBrandTsv(tsvTxt);
-  const stations = normalizeGouvRecords(records, brandMap);
-  const nationalStats = computeNationalStats(stations);
-  return {
-    stations,
-    nationalStats,
-    meta: {
-      lastSyncMs: Date.now(),
-      stationCount: stations.length,
-      source: 'prix-carburants.gouv.fr (Flux instantané v2)'
-    }
-  };
+  const payload = await fetchDataset();
+  payload.meta.cacheFailed = true;
+  return payload;
 }
 
 // === Géocodage Géoplateforme IGN en priorité + Repli BAN + Cache LRU (O6 + O7) ===
@@ -183,7 +166,8 @@ export async function searchAddresses(query, limit = 6, signal = undefined) {
     try {
       const data = await fetchJson(url, { signal }, 5000);
       const seen = new Set();
-      const list = (data.features || []).map((/** @type {any} */ f) => ({
+      if (!Array.isArray(data.features)) throw new Error('Réponse de recherche invalide.');
+      const list = data.features.map((/** @type {any} */ f) => ({
         label: f.properties?.label || '',
         city: f.properties?.city || f.properties?.name || f.properties?.label || '',
         postcode: f.properties?.postcode || '',
@@ -191,7 +175,7 @@ export async function searchAddresses(query, limit = 6, signal = undefined) {
         lat: f.geometry?.coordinates?.[1],
         lon: f.geometry?.coordinates?.[0]
       })).filter((/** @type {any} */ x) => {
-        if (!x.label || !Number.isFinite(x.lat) || !Number.isFinite(x.lon)) return false;
+        if (!x.label || !validPoint(x)) return false;
         const dedupKey = `${x.label.toLowerCase()}|${x.context.toLowerCase()}`;
         if (seen.has(dedupKey)) return false;
         seen.add(dedupKey);
@@ -209,7 +193,7 @@ export async function searchAddresses(query, limit = 6, signal = undefined) {
       if (signal?.aborted || err?.name === 'AbortError') return [];
     }
   }
-  return [];
+  throw new Error('Recherche d’adresse indisponible. Réessayez dans un instant.');
 }
 
 /**
@@ -233,6 +217,27 @@ export async function reverseGeocode(lat, lon) {
   return null;
 }
 
+const IGN_ROUTE = 'https://data.geopf.fr/navigation/itineraire?resource=';
+const NO_HIGHWAYS = '&constraints=' + encodeURIComponent('{"constraintType":"banned","key":"waytype","operator":"=","value":"autoroute"}');
+
+// Espace les départs de requêtes IGN, y compris les vérifications concurrentes.
+let nextRouteRequest = 0;
+async function fetchIgn(url, signal, timeout) {
+  const start = Math.max(Date.now(), nextRouteRequest);
+  nextRouteRequest = start + 220;
+  if (start > Date.now()) await new Promise(resolve => setTimeout(resolve, start - Date.now()));
+  return fetchJson(url, { signal }, timeout);
+}
+function routeUnits(dto) {
+  if (!Number.isFinite(dto.distance) || !Number.isFinite(dto.duration) || dto.distance <= 0 || dto.duration <= 0) {
+    throw new Error('Distance ou durée routière invalide.');
+  }
+  const km = /^(kilo|km)/i.test(dto.distanceUnit) ? 1 : 0.001;
+  const unit = String(dto.timeUnit).toLowerCase();
+  const min = unit.startsWith('min') ? 1 : unit.startsWith('h') ? 60 : 1 / 60;
+  return { distance: dto.distance * km, duration: dto.duration * min, km };
+}
+
 // === Routage IGN Géoplateforme (+ Repli Valhalla/OSRM avec détection stricte B4) ===
 /**
  * @param {string} originLabel
@@ -250,165 +255,97 @@ export async function computeRoadRoute(originLabel, origin, destLabel, dest, avo
   const start = `${origin.lon.toFixed(6)},${origin.lat.toFixed(6)}`;
   const end = `${dest.lon.toFixed(6)},${dest.lat.toFixed(6)}`;
 
-  const constraintParam = avoidHighways
-    ? `&constraints=${encodeURIComponent('{"constraintType":"banned","key":"waytype","operator":"=","value":"autoroute"}')}`
-    : '';
+  const endpoints = '&start=' + start + '&end=' + end + '&profile=car&optimization=fastest'
+    + '&getSteps=false&getBbox=false&geometryFormat=geojson';
 
-  // 1. Moteur principal IGN bdtopo-osrm (seul moteur respectant réellement waytype=autoroute — B4)
-  const primaryIgnUrl =
-    `https://data.geopf.fr/navigation/itineraire?resource=bdtopo-osrm` +
-    `&start=${start}&end=${end}&profile=car&optimization=fastest` +
-    `&getSteps=false&getBbox=false&geometryFormat=geojson${constraintParam}`;
-
-  try {
-    const dto = await fetchJson(primaryIgnUrl, { signal }, 12000);
-    const coords = dto.geometry?.coordinates;
-    if (Array.isArray(coords) && coords.length >= 2) {
-      const pts = coords.map((/** @type {number[]} */ c) => ({ lat: c[1], lon: c[0] }));
-      const distKm = String(dto.distanceUnit || '').toLowerCase().startsWith('kilo') ? dto.distance : dto.distance / 1000;
-      const durMin = Math.max(1, Math.round(String(dto.timeUnit || '').toLowerCase().startsWith('min') ? dto.duration : dto.duration / 60));
-      return {
-        originLabel,
-        origin,
-        destinationLabel: destLabel,
-        destination: dest,
-        totalDistanceKm: distKm,
-        totalDurationMinutes: durMin,
-        polyline: pts,
-        avoidHighways,
-        avoidHighwaysIgnored: false
-      };
-    }
-  } catch (err) {
-    // @ts-ignore
-    if (signal?.aborted || err?.name === 'AbortError') throw err;
-  }
-
-  // 2. Repli IGN bdtopo-valhalla (attention B4 : ignore la contrainte autoroute, on avertit explicitement l'utilisateur)
-  const valhallaUrl =
-    `https://data.geopf.fr/navigation/itineraire?resource=bdtopo-valhalla` +
-    `&start=${start}&end=${end}&profile=car&optimization=fastest` +
-    `&getSteps=false&getBbox=false&geometryFormat=geojson`;
-
-  try {
-    const dto = await fetchJson(valhallaUrl, { signal }, 12000);
-    const coords = dto.geometry?.coordinates;
-    if (Array.isArray(coords) && coords.length >= 2) {
-      const pts = coords.map((/** @type {number[]} */ c) => ({ lat: c[1], lon: c[0] }));
-      const distKm = String(dto.distanceUnit || '').toLowerCase().startsWith('kilo') ? dto.distance : dto.distance / 1000;
-      const durMin = Math.max(1, Math.round(String(dto.timeUnit || '').toLowerCase().startsWith('min') ? dto.duration : dto.duration / 60));
-      return {
-        originLabel,
-        origin,
-        destinationLabel: destLabel,
-        destination: dest,
-        totalDistanceKm: distKm,
-        totalDurationMinutes: durMin,
-        polyline: pts,
-        avoidHighways: false,
-        avoidHighwaysIgnored: Boolean(avoidHighways)
-      };
-    }
-  } catch (err) {
-    // @ts-ignore
-    if (signal?.aborted || err?.name === 'AbortError') throw err;
-  }
-
-  // 3. Dernier recours OSRM public
-  const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${start};${end}?overview=full&steps=false&geometries=geojson`;
-  const dto2 = await fetchJson(osrmUrl, { signal }, 10000);
-  const best = dto2.routes?.[0];
-  if (!best) throw new Error('Aucun itinéraire routier trouvé entre ces deux points.');
-  const pts2 = (best.geometry?.coordinates || []).map((/** @type {number[]} */ c) => ({ lat: c[1], lon: c[0] }));
-  return {
-    originLabel,
-    origin,
-    destinationLabel: destLabel,
-    destination: dest,
-    totalDistanceKm: best.distance / 1000,
-    totalDurationMinutes: Math.max(1, Math.round(best.duration / 60)),
-    polyline: pts2,
-    avoidHighways: false,
-    avoidHighwaysIgnored: Boolean(avoidHighways)
+  const plan = (dto, engine, excludeHighways) => {
+    const coords = dto?.geometry?.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2) throw new Error('Tracé routier incomplet.');
+    const polyline = coords.map(c => ({ lat:c?.[1], lon:c?.[0] }));
+    if (!polyline.every(validPoint)) throw new Error('Coordonnées du tracé invalides.');
+    const units = routeUnits(dto);
+    return {
+      originLabel, origin, destinationLabel: destLabel, destination: dest,
+      totalDistanceKm: units.distance, totalDurationMinutes: Math.max(1, Math.round(units.duration)),
+      exactMinutes: units.duration, polyline, engine,
+      avoidHighways: excludeHighways, avoidHighwaysIgnored: avoidHighways && !excludeHighways
+    };
   };
+
+  for (const engine of ['bdtopo-osrm', 'bdtopo-valhalla']) {
+    const excludeHighways = avoidHighways && engine === 'bdtopo-osrm';
+    try {
+      const url = IGN_ROUTE + engine + endpoints + (excludeHighways ? NO_HIGHWAYS : '');
+      return plan(await fetchIgn(url, signal, 12000), engine, excludeHighways);
+    } catch (err) {
+      if (signal?.aborted || err?.name === 'AbortError') throw err;
+    }
+  }
+
+  const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${start};${end}?overview=full&steps=false&geometries=geojson`;
+  const dto = await fetchJson(osrmUrl, { signal }, 10000);
+  if (!dto.routes?.[0]) throw new Error('Aucun itinéraire routier trouvé entre ces deux points.');
+  return plan(dto.routes[0], 'osrm-public', false);
 }
 
-// === A1 : Calcul du Détour Routier Réel via l'API IGN sur le Top 8 Candidats ===
-/** @type {Map<string, { detourKm: number, detourMinutes: number }>} */
+// === Détours routiers IGN par lots de quatre candidats ===
+/** @type {Map<string, any>} */
 const realDetourCache = new Map();
 
 /** @param {any} route */
 export function getRouteSignature(route) {
-  return `${route.origin.lat.toFixed(4)},${route.origin.lon.toFixed(4)}->${route.destination.lat.toFixed(4)},${route.destination.lon.toFixed(4)}:${route.avoidHighways ? 1 : 0}`;
+  return JSON.stringify([route.engine, route.origin, route.destination, route.avoidHighways,
+    route.totalDistanceKm, route.exactMinutes ?? route.totalDurationMinutes, route.polyline]);
 }
 
-/**
- * Interroge IGN `bdtopo-osrm` avec `intermediates=station` en format léger `polyline` pour mesurer le vrai détour (échangeurs compris).
- * @param {any} route
- * @param {any[]} candidateStations
- * @param {AbortSignal} [signal]
- * @returns {Promise<Map<number, { detourKm: number, detourMinutes: number }>>}
- */
-export async function verifyRealRouteDetours(route, candidateStations, signal = undefined) {
-  /** @type {Map<number, { detourKm: number, detourMinutes: number }>} */
+// Le cache est limité au dernier tracé exact. Les requêtes simultanées partagent leur résultat.
+let cachedSignature = '';
+export async function verifyRealRouteDetours(route, stations, signal) {
   const out = new Map();
-  if (!route || !Array.isArray(candidateStations) || candidateStations.length === 0) return out;
-
+  if (!route || route.engine === 'osrm-public' || !stations?.length) return out;
   const sig = getRouteSignature(route);
-  const start = `${route.origin.lon.toFixed(6)},${route.origin.lat.toFixed(6)}`;
-  const end = `${route.destination.lon.toFixed(6)},${route.destination.lat.toFixed(6)}`;
-  const constraintParam = route.avoidHighways && !route.avoidHighwaysIgnored
-    ? `&constraints=${encodeURIComponent('{"constraintType":"banned","key":"waytype","operator":"=","value":"autoroute"}')}`
-    : '';
-
-  const queue = [];
-  for (const st of candidateStations) {
-    const key = `${sig}:${st.id}`;
-    const hit = realDetourCache.get(key);
-    if (hit) {
-      out.set(st.id, hit);
-    } else {
-      queue.push(st);
-    }
+  if (sig !== cachedSignature) {
+    realDetourCache.clear();
+    cachedSignature = sig;
   }
-
-  // Exécution par lots de 4 requêtes parallèles
-  const CONCURRENCY = 4;
-  for (let i = 0; i < queue.length; i += CONCURRENCY) {
-    if (signal?.aborted) break;
-    const batch = queue.slice(i, i + CONCURRENCY);
-    await Promise.all(batch.map(async (st) => {
-      if (signal?.aborted) return;
-      const mid = `${st.lon.toFixed(6)},${st.lat.toFixed(6)}`;
-      const url =
-        `https://data.geopf.fr/navigation/itineraire?resource=bdtopo-osrm` +
-        `&start=${start}&end=${end}&intermediates=${mid}&profile=car&optimization=fastest` +
-        `&getSteps=false&getBbox=false&geometryFormat=polyline${constraintParam}`;
+  const point = p => [p.lon.toFixed(6), p.lat.toFixed(6)].join(',');
+  const constraint = route.avoidHighways && !route.avoidHighwaysIgnored ? NO_HIGHWAYS : '';
+  const base = IGN_ROUTE + (route.engine || 'bdtopo-osrm')
+    + '&start=' + point(route.origin) + '&end=' + point(route.destination)
+    + '&profile=car&optimization=fastest&getSteps=false&getBbox=false&geometryFormat=polyline' + constraint;
+  async function measure(st) {
+    const dto = await fetchIgn(base + '&intermediates=' + point(st), signal, 8000);
+    const units = routeUnits(dto);
+    const first = dto.portions?.length >= 2 ? dto.portions[0] : null;
+    return {
+      detourKm: Math.max(0, Math.round((units.distance - route.totalDistanceKm) * 1000) / 1000),
+      detourMinutes: Math.max(0, units.duration - (route.exactMinutes ?? route.totalDurationMinutes)),
+      toStationKm: Number.isFinite(first?.distance) ? first.distance * units.km : null
+    };
+  }
+  for (let i = 0; i < stations.length && !signal?.aborted; i += 4) {
+    await Promise.all(stations.slice(i, i + 4).map(async st => {
+      const key = st.id + ':' + point(st);
+      let job = realDetourCache.get(key);
+      if (!job || job.signal?.aborted || Date.now() - job.time > 600000) {
+        job = { time: Date.now(), signal, promise: measure(st) };
+        if (cachedSignature === sig) realDetourCache.set(key, job);
+      }
       try {
-        const dto = await fetchJson(url, { signal }, 8000);
-        if (typeof dto.distance === 'number' && typeof dto.duration === 'number') {
-          const viaKm = String(dto.distanceUnit || '').toLowerCase().startsWith('kilo') ? dto.distance : dto.distance / 1000;
-          const viaMin = String(dto.timeUnit || '').toLowerCase().startsWith('min') ? dto.duration : dto.duration / 60;
-          const result = {
-            detourKm: Math.max(0.1, viaKm - route.totalDistanceKm),
-            detourMinutes: Math.max(1, Math.round(viaMin - route.totalDurationMinutes))
-          };
-          realDetourCache.set(`${sig}:${st.id}`, result);
-          out.set(st.id, result);
-        }
-      } catch (_) {
-        /* conserve l'estimation géométrique en cas d'échec isolé */
+        const value = await job.promise;
+        if (!signal?.aborted) out.set(st.id, value);
+      } catch {
+        if (realDetourCache.get(key) === job) realDetourCache.delete(key);
       }
     }));
   }
-
   return out;
 }
 
 // === A13 : Historique & Tendances 7 / 30 jours (National + Par Station) ===
 /** @type {any | null} */
 let memoryTrends = null;
-/** @type {Map<number, Record<string, Array<{ day: string, price: number }>>>} */
+/** @type {Map<number, any>} */
 const stationHistoryCache = new Map();
 
 /**
@@ -423,19 +360,22 @@ function isoDateDaysAgo(daysAgo) {
 /**
  * Récupère l'évolution quotidienne nationale sur 30 jours pour les 6 carburants.
  */
+export function trendForDays(series, days) {
+  const last = series.at(-1);
+  if (!last) return null;
+  const date = new Date(Date.parse(last.day) - days * 86400000).toISOString().slice(0, 10);
+  const ref = series.find(row => row.day === date);
+  return ref ? (last.price - ref.price) * 100 : null;
+}
+
 export async function fetchNationalPriceTrends(force = false) {
-  if (!force && memoryTrends) return memoryTrends;
+  const usable = item => item?.fuels && Object.keys(item.fuels).length && Date.now() - item.fetchedAt < 4 * 3600000;
+  if (!force && usable(memoryTrends)) return memoryTrends;
   if (!force) {
     try {
-      const raw = localStorage.getItem(TRENDS_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.fetchedAt && (Date.now() - parsed.fetchedAt) < 4 * 3600000 && parsed.fuels) {
-          memoryTrends = parsed;
-          return parsed;
-        }
-      }
-    } catch (_) { /* ignore */ }
+      const parsed = JSON.parse(localStorage.getItem(TRENDS_STORAGE_KEY) || 'null');
+      if (usable(parsed)) return (memoryTrends = parsed);
+    } catch { /* stockage optionnel */ }
   }
 
   const since = isoDateDaysAgo(31);
@@ -473,21 +413,11 @@ export async function fetchNationalPriceTrends(force = false) {
     series.sort((a, b) => a.day.localeCompare(b.day));
     if (series.length >= 3) {
       const latest = series[series.length - 1].price;
-      const idx7 = Math.max(0, series.length - 8);
-      const ref7 = series[idx7].price;
-      const ref30 = series[0].price;
-      const delta7dCents = (latest - ref7) * 100;
-      const delta30dCents = (latest - ref30) * 100;
-
-      let trend = 'stable';
-      let advice = 'Prix stables sur 7 jours';
-      if (delta7dCents <= -1.2) {
-        trend = 'down';
-        advice = 'Tendance baissière cette semaine';
-      } else if (delta7dCents >= 1.2) {
-        trend = 'up';
-        advice = 'Tendance haussière : faites le plein sans tarder';
-      }
+      const delta7dCents = trendForDays(series, 7);
+      const delta30dCents = trendForDays(series, 30);
+      const trend = delta7dCents <= -1.2 ? 'down' : delta7dCents >= 1.2 ? 'up' : 'stable';
+      const advice = delta7dCents === null ? '' : trend === 'down' ? 'Baisse sur 7 jours'
+        : trend === 'up' ? 'Hausse sur 7 jours' : 'Prix stables sur 7 jours';
 
       fuels[fuelId] = {
         series,
@@ -514,7 +444,7 @@ export async function fetchNationalPriceTrends(force = false) {
  */
 export async function fetchStationPriceHistory(stationId) {
   const cached = stationHistoryCache.get(stationId);
-  if (cached) return cached;
+  if (cached && Date.now() - cached.at < 4 * 3600000) return cached.data;
 
   const since = isoDateDaysAgo(31);
   const url =
@@ -552,7 +482,7 @@ export async function fetchStationPriceHistory(stationId) {
     if (pts.length >= 2) byFuel[fuelId] = pts;
   }
 
-  stationHistoryCache.set(stationId, byFuel);
+  if (Object.keys(byFuel).length) stationHistoryCache.set(stationId, { at: Date.now(), data: byFuel });
   return byFuel;
 }
 
@@ -643,23 +573,24 @@ export function openRouteViaStation(route, station, gpsPref = 'auto') {
   const o = `${route.origin.lat.toFixed(6)},${route.origin.lon.toFixed(6)}`;
   const s = `${station.lat.toFixed(6)},${station.lon.toFixed(6)}`;
   const d = `${route.destination.lat.toFixed(6)},${route.destination.lon.toFixed(6)}`;
-  const url = `https://www.google.com/maps/dir/?api=1&origin=${o}&destination=${d}&waypoints=${s}&travelmode=driving`;
+  const url = `https://www.google.com/maps/dir/?api=1&origin=${o}&destination=${d}&waypoints=${s}&travelmode=driving${route.avoidHighways || route.avoidHighwaysIgnored ? '&avoid=highways' : ''}`;
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 /**
  * @param {any} station
  * @param {{ shortLabel: string }} fuelMeta
- * @param {{ price: number } | null} priceEntry
+ * @param {{ price: number, ts: number } | null} priceEntry
  */
 export async function shareStationDeal(station, fuelMeta, priceEntry) {
   const priceTxt = priceEntry
     ? `${fuelMeta.shortLabel} à ${priceEntry.price.toFixed(3).replace('.', ',')} €/L`
-    : 'Prix en direct';
+    : 'Prix indisponible';
   const mapUrl = isIosDevice()
     ? `https://maps.apple.com/?ll=${station.lat.toFixed(6)},${station.lon.toFixed(6)}`
     : `https://www.google.com/maps/search/?api=1&query=${station.lat.toFixed(6)},${station.lon.toFixed(6)}`;
-  const text = `⛽ Bon plan Octane — ${station.brand}\n💶 ${priceTxt}\n📍 ${station.address ? station.address + ' • ' : ''}${station.cp} ${station.city}\n🧭 ${mapUrl}`;
+  const timestamp = !priceEntry ? '' : priceEntry.ts ? ' • relevé le ' + new Date(priceEntry.ts).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' }) : ' • date inconnue';
+  const text = `⛽ Bon plan Octane — ${station.brand}\n💶 ${priceTxt}${timestamp}\n📍 ${station.address ? station.address + ' • ' : ''}${station.cp} ${station.city}\n🧭 ${mapUrl}`;
 
   if (navigator.share) {
     try {

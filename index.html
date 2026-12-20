@@ -24,7 +24,7 @@
 
   <!-- Polices locales & Styles (Thème unique « Asphalte ») -->
   <link rel="preload" href="./fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./css/styles.css?v=1.2.1">
+  <link rel="stylesheet" href="./css/styles.css?v=1.3.0">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -46,6 +46,10 @@
           </div>
         </div>
         <div class="top-actions">
+          <button type="button" class="icon-btn alert-btn" id="btnAlerts" title="Alertes" aria-label="Alertes de prix et de stock">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
+            <span id="alertCount" class="hidden"></span>
+          </button>
           <button type="button" id="btnInstallPwa" class="icon-btn hidden" title="Installer l'app" aria-label="Installer l'application">
             <svg class="md-icon" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M16.59 9H15V4c0-.55-.45-1-1-1h-4c-.55 0-1 .45-1 1v5H7.41c-.89 0-1.34 1.08-.71 1.71l4.59 4.59c.39.39 1.02.39 1.41 0l4.59-4.59c.63-.63.19-1.71-.7-1.71zM5 19c0 .55.45 1 1 1h12c.55 0 1-.45 1-1s-.45-1-1-1H6c-.55 0-1 .45-1 1z"/>
@@ -95,7 +99,7 @@
           </svg>
         </button>
         <div id="mapLegend" class="map-legend" aria-hidden="true">
-          <span><i class="leg-dot win"></i>Optimal</span>
+          <span><i class="leg-dot win"></i><span id="mapBestLabel">Recommandé</span></span>
           <span><i class="leg-dot good"></i>Bas</span>
           <span><i class="leg-dot exp"></i>Élevé</span>
         </div>
@@ -146,9 +150,11 @@
     <div id="detailSheet" class="bottom-sheet"></div>
   </div>
 
+  <dialog id="mapGroup" aria-label="Stations proches"></dialog>
+  <dialog id="library" aria-labelledby="libraryTitle"></dialog>
   <!-- Toast feedback -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./js/app.js?v=1.2.1"></script>
+  <script type="module" src="./js/app.js?v=1.3.0"></script>
 </body>
 </html>

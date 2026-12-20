@@ -8,7 +8,7 @@ import {
   openRouteViaStation,
   gpsActionLabel
 } from '../api.js';
-import { state, recomputeNearby } from '../state.js';
+import { state, setCenter } from '../state.js';
 import { openDetailSheet } from './sheet.js';
 import { icon } from '../icons.js';
 import {
@@ -124,6 +124,7 @@ function ensureMapInitialized() {
   if (!host) return;
 
   leafletMap = L.map('leafletMap', { zoomControl: false }).setView([state.center.lat, state.center.lon], 12);
+  L.control.zoom({ position: 'bottomleft', zoomInTitle: 'Zoom avant', zoomOutTitle: 'Zoom arrière' }).addTo(leafletMap);
   mountAsphalteTiles();
   overlayGroup = L.layerGroup().addTo(leafletMap);
   markersGroup = L.layerGroup().addTo(leafletMap);
@@ -136,12 +137,10 @@ function ensureMapInitialized() {
     }
   });
 
-  leafletMap.on('zoomend', () => {
-    if (state.tab === 'map') redrawMarkersOnly();
-  });
 
   leafletMap.on('moveend', () => {
     if (state.tab !== 'map') return;
+    redrawMarkersOnly();
     const isRouteMode = state.mapRouteMode && Boolean(state.routeOptimization);
     const btnArea = $('btnSearchMapArea');
     if (!btnArea) return;
@@ -172,55 +171,58 @@ function redrawMarkersOnly() {
 
   const zoom = leafletMap.getZoom();
   const focusedId = state.mapFocusedStation?.id;
-  const shouldCluster = zoom <= 10 && currentMarkerCandidates.length > 18;
-  const cellPx = zoom <= 7 ? 56 : zoom <= 9 ? 48 : 38;
-
-  /** @type {Map<string, Array<{ station: any, price: number, cls: string, isWin: boolean }>>} */
-  const buckets = new Map();
-
-  for (const item of currentMarkerCandidates) {
-    const isFocused = item.station.id === focusedId;
-    if (!shouldCluster || item.isWin || isFocused) {
-      addSinglePriceMarker(item.station, item.price, item.cls, item.isWin, isFocused);
+  const bounds = leafletMap.getBounds().pad(0.1);
+  // Les étiquettes ont une largeur réelle. Ancrer les groupes sur la première
+  // station garde leur centre stable et laisse la priorité au point sélectionné.
+  const groups = [];
+  const visible = currentMarkerCandidates.filter(item => bounds.contains([item.station.lat, item.station.lon]));
+  const priority = item => item.station.id === focusedId ? 2 : Number(item.isWin);
+  visible.sort((a,b) => priority(b) - priority(a));
+  for (const item of visible) {
+    const pt = leafletMap.latLngToContainerPoint([item.station.lat, item.station.lon]);
+    const group = groups.find(g => Math.abs(g.pt.x - pt.x) < 112 && Math.abs(g.pt.y - pt.y) < 36);
+    if (group) group.items.push(item);
+    else groups.push({ pt, items: [item] });
+  }
+  for (const {items} of groups) {
+    const first = items[0];
+    const st = first.station;
+    if (items.length === 1) {
+      addSinglePriceMarker(st, first.price, first.cls, first.isWin, st.id === focusedId);
       continue;
     }
-    const pt = leafletMap.latLngToContainerPoint([item.station.lat, item.station.lon]);
-    const key = `${Math.floor(pt.x / cellPx)}:${Math.floor(pt.y / cellPx)}`;
-    let b = buckets.get(key);
-    if (!b) {
-      b = [];
-      buckets.set(key, b);
-    }
-    b.push(item);
-  }
-
-  for (const group of buckets.values()) {
-    if (group.length === 1) {
-      const g = group[0];
-      addSinglePriceMarker(g.station, g.price, g.cls, g.isWin, false);
-    } else {
-      let minP = Infinity;
-      let sumLat = 0;
-      let sumLon = 0;
-      for (const g of group) {
-        if (g.price < minP) minP = g.price;
-        sumLat += g.station.lat;
-        sumLon += g.station.lon;
+    const minP = Math.min(...items.map(it => it.price));
+    const shownPrice = first.isWin ? first.price : minP;
+    const label = items.length + ' stations · ' + (first.isWin ? 'sélection ' : 'dès ') + Formatters.pricePerLiter(shownPrice);
+    const pin = L.divIcon({ className: 'pin-zero-anchor', iconSize: [0,0], iconAnchor: [0,0],
+      html: `<div class="price-pin cluster ${first.isWin ? 'winner' : ''} ${st.id === focusedId ? 'focused' : ''}">${first.isWin ? '★ ' : ''}${items.length} · ${shownPrice.toFixed(3).replace('.', ',')}</div>` });
+    const marker = L.marker([st.lat,st.lon], { icon: pin, title: label, zIndexOffset: priority(first) * 500 }).addTo(markersGroup);
+    marker.getElement()?.setAttribute('aria-label', label);
+    marker.on('click', () => {
+      if (zoom < 19 && items.length > 10 && !priority(first)) {
+        leafletMap.setView([st.lat, st.lon], Math.min(19, zoom + 2));
+        return;
       }
-      const cLat = sumLat / group.length;
-      const cLon = sumLon / group.length;
-      const iconDiv = L.divIcon({
-        className: 'pin-zero-anchor',
-        html: `<div class="price-pin cluster">${group.length} • ${minP.toFixed(2).replace('.', ',')}</div>`,
-        iconSize: [0, 0],
-        iconAnchor: [0, 0]
-      });
-      const marker = L.marker([cLat, cLon], { icon: iconDiv, zIndexOffset: 200 }).addTo(markersGroup);
-      marker.on('click', (/** @type {any} */ ev) => {
-        L.DomEvent.stopPropagation(ev);
-        leafletMap.setView([cLat, cLon], Math.min(15, zoom + 2));
-      });
-    }
+      // À très fort zoom, des stations peuvent partager la même coordonnée.
+      const list = $('mapGroup');
+      list.innerHTML = '<div class="library-head"><strong>Stations proches</strong><button class="icon-btn" aria-label="Fermer">' + icon('close') + '</button></div>' +
+        items.map(it => `<button class="row-main" data-id="${it.station.id}">${it.isWin ? '★ ' : ''}${esc(it.station.brand)} · ${Formatters.pricePerLiter(it.price)}<small>${esc(stationSubtitle(it.station))}</small></button>`).join('');
+      list.onclick = e => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        list.close();
+        // Une synchronisation ou une vérification IGN peut avoir renouvelé le groupe ouvert.
+        const selected = currentMarkerCandidates.find(it => it.station.id === Number(btn.dataset.id));
+        if (btn.dataset.id && !selected) showToast('Cette station ne fait plus partie des résultats.');
+        if (selected) {
+          state.mapFocusedStation = selected.station;
+          leafletMap.setView([selected.station.lat,selected.station.lon], Math.max(zoom, 15));
+          renderMapFloatingCard();
+          redrawMarkersOnly();
+        }
+      };
+      list.showModal();
+    });
   }
 }
 
@@ -244,6 +246,7 @@ function addSinglePriceMarker(station, price, cls, isWin, isFocused) {
   });
   const zOffset = isFocused ? 1400 : (isWin ? 1000 : 0);
   const m = L.marker([station.lat, station.lon], { icon: iconDiv, zIndexOffset: zOffset }).addTo(markersGroup);
+  m.getElement()?.setAttribute('aria-label', station.brand + ' · ' + stationSubtitle(station) + ' · ' + Formatters.pricePerLiter(price));
   m.on('click', (/** @type {any} */ ev) => {
     L.DomEvent.stopPropagation(ev);
     state.mapFocusedStation = station;
@@ -270,6 +273,7 @@ export async function renderMapTab(forceFit = false) {
     return;
   }
 
+  if (state.tab !== 'map') return;
   ensureMapInitialized();
   // @ts-ignore
   const L = window.L;
@@ -280,6 +284,11 @@ export async function renderMapTab(forceFit = false) {
   const opt = state.routeOptimization;
   const isRouteMode = state.mapRouteMode && Boolean(opt);
 
+  const activeItems = isRouteMode ? opt.stations : state.nearbyMatches;
+  const previous = state.mapFocusedStation;
+  state.mapFocusedStation = previous && activeItems.find(it => it.station.id === previous.id)?.station || null;
+  if (previous && !state.mapFocusedStation) forceFit = true;
+  $('mapBestLabel').textContent = isRouteMode ? 'Coût total' : sortLabel();
   const modeBar = $('mapModeBar');
   if (modeBar) {
     modeBar.innerHTML = `
@@ -314,17 +323,14 @@ export async function renderMapTab(forceFit = false) {
     btnArea.onclick = async () => {
       if (!leafletMap) return;
       const c = leafletMap.getCenter();
-      state.center = { lat: c.lat, lon: c.lng };
-      state.usingGps = false;
-      state.centerLabel = 'Zone carte';
-      state.mapMovedCenter = null;
+      setCenter({lat:c.lat, lon:c.lng}, 'Zone carte');
+      const request = state.locationSeq;
       btnArea.classList.add('hidden');
-      recomputeNearby();
       renderMapTab(false);
       onAreaSearchedFn?.();
       const city = await reverseGeocode(c.lat, c.lng);
-      if (city) {
-        state.centerLabel = city;
+      if (city && request === state.locationSeq && state.center.lat === c.lat && state.center.lon === c.lng) {
+        state.centerLabel = state.centerAddress = city;
         onAreaSearchedFn?.();
         showToast(`Radar centré sur ${city}`);
       }
@@ -337,7 +343,7 @@ export async function renderMapTab(forceFit = false) {
   if (isRouteMode && opt) {
     if (btnArea) btnArea.classList.add('hidden');
 
-    const polyPts = (state.activeSampled?.points?.length >= 2 ? state.activeSampled.points : opt.route.polyline)
+    const polyPts = opt.route.polyline
       .map((/** @type {any} */ p) => [p.lat, p.lon]);
     const poly = L.polyline(polyPts, { color: '#38BDF8', weight: 5, opacity: 0.9 }).addTo(overlayGroup);
 
@@ -353,36 +359,19 @@ export async function renderMapTab(forceFit = false) {
       iconSize: [0, 0],
       iconAnchor: [0, 0]
     });
-    L.marker([opt.route.origin.lat, opt.route.origin.lon], { icon: startIcon, zIndexOffset: 950, interactive: false }).addTo(overlayGroup);
-    L.marker([opt.route.destination.lat, opt.route.destination.lon], { icon: endIcon, zIndexOffset: 950, interactive: false }).addTo(overlayGroup);
+    L.marker([opt.route.origin.lat, opt.route.origin.lon], { icon: startIcon, zIndexOffset: -950, interactive: false }).addTo(overlayGroup);
+    L.marker([opt.route.destination.lat, opt.route.destination.lon], { icon: endIcon, zIndexOffset: -950, interactive: false }).addTo(overlayGroup);
 
     const bestId = (opt.bestByNet || opt.bestByPrice)?.station.id;
     const span = Math.max(0.02, opt.maxPrice - opt.minPrice);
 
-    const topByNet = [...opt.stations]
-      .sort((a, b) => Number(a.exceedsRealDetour) - Number(b.exceedsRealDetour) || a.netCost - b.netCost)
-      .slice(0, 90);
-
-    const includedIds = new Set();
-    for (const item of topByNet) {
-      includedIds.add(item.station.id);
+    for (const item of opt.stations) {
       const isWin = item.station.id === bestId;
       const ratio = (item.entry.price - opt.minPrice) / span;
       const cls = isWin ? 'winner' : ratio <= 0.25 ? 'good' : ratio > 0.68 ? 'expensive' : '';
       currentMarkerCandidates.push({ station: item.station, price: item.entry.price, cls, isWin });
     }
 
-    if (state.mapFocusedStation && !includedIds.has(state.mapFocusedStation.id)) {
-      const e = getAvailablePrice(state.mapFocusedStation, state.settings.primaryFuel);
-      if (e) {
-        currentMarkerCandidates.push({
-          station: state.mapFocusedStation,
-          price: e.price,
-          cls: state.mapFocusedStation.id === bestId ? 'winner' : '',
-          isWin: state.mapFocusedStation.id === bestId
-        });
-      }
-    }
 
     if (forceFit) {
       if (state.mapFocusedStation) {
@@ -411,10 +400,7 @@ export async function renderMapTab(forceFit = false) {
     }).addTo(overlayGroup);
 
     const bestId = state.nearbyMatches[0]?.station.id;
-    const topNearby = [...state.nearbyMatches]
-      .sort((a, b) => a.smartScore - b.smartScore)
-      .slice(0, 90);
-
+    const topNearby = state.nearbyMatches;
     let minP = Infinity;
     let maxP = -Infinity;
     for (const m of topNearby) {
@@ -422,27 +408,14 @@ export async function renderMapTab(forceFit = false) {
       if (m.entry.price > maxP) maxP = m.entry.price;
     }
     const span = Math.max(0.02, maxP - minP);
-    const includedIds = new Set();
 
     for (const m of topNearby) {
-      includedIds.add(m.station.id);
       const isWin = m.station.id === bestId;
       const ratio = (m.entry.price - minP) / span;
       const cls = isWin ? 'winner' : ratio <= 0.25 ? 'good' : ratio > 0.68 ? 'expensive' : '';
       currentMarkerCandidates.push({ station: m.station, price: m.entry.price, cls, isWin });
     }
 
-    if (state.mapFocusedStation && !includedIds.has(state.mapFocusedStation.id)) {
-      const e = getAvailablePrice(state.mapFocusedStation, state.settings.primaryFuel);
-      if (e) {
-        currentMarkerCandidates.push({
-          station: state.mapFocusedStation,
-          price: e.price,
-          cls: state.mapFocusedStation.id === bestId ? 'winner' : '',
-          isWin: state.mapFocusedStation.id === bestId
-        });
-      }
-    }
 
     if (forceFit) {
       if (state.mapFocusedStation) {
@@ -456,6 +429,10 @@ export async function renderMapTab(forceFit = false) {
 
   redrawMarkersOnly();
   renderMapFloatingCard();
+}
+
+function sortLabel() {
+  return ({ LOWEST_PRICE: 'Moins cher', FRESHEST: 'Plus récent', CLOSEST: 'Plus proche' })[state.nearbySort] || 'Compromis';
 }
 
 export function renderMapFloatingCard() {
@@ -489,7 +466,7 @@ export function renderMapFloatingCard() {
       ${renderBrandMonogram(st.brand)}
       <div class="station-info">
         <div class="pills-line">
-          ${isWinner ? '<span class="status-pill pill-mint">★ RECOMMANDÉ</span>' : ''}
+          ${isWinner ? '<span class="status-pill pill-mint">★ ' + (isRouteMode ? 'Coût total' : sortLabel()) + '</span>' : ''}
           ${renderOpenStatusPill(st)}
         </div>
         <div class="station-name">${esc(st.brand)}</div>
@@ -498,8 +475,9 @@ export function renderMapFloatingCard() {
       ${entry ? renderTotem(entry.price, isWinner) : ''}
       <button type="button" id="btnCloseMapCard" class="mini-btn" aria-label="Fermer l’aperçu">${icon('close', 18)}</button>
     </div>
+    <div class="muted">Relevé · ${Formatters.freshness(entry?.ts)} · Synchro ${Formatters.freshness(state.syncMeta?.lastSyncMs)}</div>
     ${corridor
-      ? `<div style="font-size:12px;color:var(--mint);font-weight:700;margin-top:8px">Km ${Math.round(corridor.alongKm)} • Détour +${Formatters.distanceKm(corridor.roundTripDetourKm)} A/R (~${corridor.detourMinutes} min)${corridor.detourVerified ? ' ✓ IGN' : ''} • Plein ${Formatters.currency(corridor.fillCost)}</div>`
+      ? `<div style="font-size:12px;color:var(--mint);font-weight:700;margin-top:8px">Km ${Math.round(corridor.alongKm)} • Détour +${Formatters.distanceKm(corridor.roundTripDetourKm)} A/R (~${corridor.detourMinutes} min)${corridor.detourVerified ? ' ✓ IGN' : ' estimé'} • Plein ${Formatters.currency(corridor.fillCost)}</div>`
       : `<div class="station-meta-line" style="margin-top:8px"><span style="color:var(--alert);display:inline-flex">${icon('place', 14)}</span><span>À ${Formatters.distanceKm(distKm)} de ${esc(state.centerLabel)}</span></div>`}
     <div class="btn-row">
       <button type="button" id="btnMapOpenDetail" class="btn-outline">${icon('info', 17)} <span>Tous les prix</span></button>
@@ -521,6 +499,7 @@ export function renderMapFloatingCard() {
   const btnNav = $('btnMapNav');
   if (btnNav) {
     btnNav.onclick = () => {
+      if (isRouteMode && !state.routeOptimization?.stations.some(it => it.station.id === st.id)) return;
       if (isRouteMode && state.activeRoute) openRouteViaStation(state.activeRoute, st, state.settings.gpsApp);
       else openNavigationToStation(st, state.settings.gpsApp);
     };

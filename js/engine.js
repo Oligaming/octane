@@ -94,8 +94,8 @@ export const Formatters = {
    * @param {number} eur
    */
   savings(eur) {
-    if (!Number.isFinite(eur) || eur < 0.005) return '0,00 €';
-    return `−${eur.toFixed(2).replace('.', ',')} €`;
+    if (!Number.isFinite(eur) || Math.abs(eur) < 0.005) return '0,00 €';
+    return `${eur < 0 ? 'Surcoût' : 'Économie'} ${Formatters.currency(Math.abs(eur))}`;
   },
   /** @param {number} km */
   distanceKm(km) {
@@ -118,6 +118,7 @@ export const Formatters = {
    */
   freshness(tsMs, now = Date.now()) {
     if (!tsMs || tsMs <= 0) return 'Date NC';
+    if (tsMs > now + 5 * 60000) return 'Date incohérente';
     const diff = Math.max(0, now - tsMs);
     const mins = Math.floor(diff / 60000);
     const hrs = Math.floor(mins / 60);
@@ -136,7 +137,7 @@ export const Formatters = {
    * @returns {'fresh' | 'aging' | 'stale'}
    */
   freshnessTier(tsMs, now = Date.now()) {
-    if (!tsMs || tsMs <= 0) return 'stale';
+    if (!tsMs || tsMs <= 0 || tsMs > now + 5 * 60000) return 'stale';
     const days = Math.max(0, now - tsMs) / 86400000;
     if (days > 7) return 'stale';
     if (days > 3) return 'aging';
@@ -282,7 +283,7 @@ function polylineBbox(points, marginKm) {
     if (p.lon > maxLon) maxLon = p.lon;
   }
   const latD = (marginKm / KM_PER_DEG_LAT) + 0.01;
-  const cosLat = Math.max(0.25, Math.cos(((minLat + maxLat) * 0.5) * DEG2RAD));
+  const cosLat = Math.max(0.25, Math.cos(Math.max(Math.abs(minLat), Math.abs(maxLat)) * DEG2RAD));
   const lonD = (marginKm / (KM_PER_DEG_LAT * cosLat)) + 0.015;
   return { minLat: minLat - latD, maxLat: maxLat + latD, minLon: minLon - lonD, maxLon: maxLon + lonD };
 }
@@ -383,10 +384,10 @@ function projectOntoPolylineWithin(point, sampled, maxLateralKm) {
  * @param {number} now
  */
 export function isFreshEnough(tsMs, maxAgeDays, now = Date.now()) {
+  if (tsMs > now + 5 * 60000) return false;
   if (maxAgeDays >= 30) return true;
   if (!tsMs || tsMs <= 0) return false;
   const ageMs = now - tsMs;
-  if (ageMs < -86400000) return false;
   return ageMs <= maxAgeDays * 86400000;
 }
 
@@ -443,16 +444,18 @@ export function findNearbyStations(allStations, opts) {
   /** @param {any} st */
   const considerStation = (st) => {
     if (st.lat < center.lat - latD || st.lat > center.lat + latD || st.lon < center.lon - lonD || st.lon > center.lon + lonD) return;
-    if (favoritesOnly && !favoriteIds?.has(st.id)) return;
-    if (only24h && !st.is24h) return;
-    if (excludeHighways && st.isHighway) return;
-    if (!matchesServiceFilter(st, serviceMask, serviceKeyword)) return;
-    if (onlyOpenNow && !evaluateOpenStatus(st, currentParisTime).isOpenFuel) return;
-
-    const entry = getAvailablePrice(st, fuelId);
-    if (!entry || !isFreshEnough(entry.ts, maxPriceAgeDays, now)) return;
-
     const dist = haversineKm(center, st);
+    if (dist > r) return;
+    const entry = getAvailablePrice(st, fuelId);
+    const reason = favoritesOnly && !favoriteIds?.has(st.id) ? 'favorite'
+      : only24h && !st.is24h ? 'automate' : excludeHighways && st.isHighway ? 'highway'
+      : !matchesServiceFilter(st, serviceMask, serviceKeyword) ? 'service'
+      : onlyOpenNow && !evaluateOpenStatus(st, currentParisTime).isOpenFuel ? 'closed'
+      : !entry ? 'price' : !isFreshEnough(entry.ts, maxPriceAgeDays, now) ? 'age' : null;
+    if (reason) {
+      if (opts.excluded) opts.excluded[reason] = (opts.excluded[reason] || 0) + 1;
+      return;
+    }
     if (dist <= r) prelim.push({ station: st, entry, dist });
   };
 
@@ -480,14 +483,16 @@ export function findNearbyStations(allStations, opts) {
 
   const matches = prelim.map(({ station, entry, dist }) => {
     const fullTankCost = entry.price * tankLiters;
-    const smartScore = fullTankCost + ((dist * 2 * ROAD_WINDING) / 100) * consumption * entry.price + dist * 0.08;
+    const travelCost = ((dist * 2 * ROAD_WINDING) / 100) * consumption * entry.price;
+    const penalty = dist * 0.08;
+    const smartScore = fullTankCost + travelCost + penalty;
     return {
       station,
       entry,
       distanceKm: dist,
       fullTankCost,
       deltaVsLocalAvg: entry.price - localAvg,
-      smartScore
+      smartScore, travelCost, penalty
     };
   });
 
@@ -526,7 +531,9 @@ export function optimizeForRoute(allStations, opts) {
     ? route.totalDistanceKm / sampled.totalKm
     : 1;
   const currentParisTime = onlyOpenNow ? (parisTime || getParisDayAndMinutes(new Date(now))) : undefined;
-  const maxAllowedRealRoundTripKm = Math.max(clampedDetour * 2 * ROAD_WINDING * 1.45, clampedDetour * 2 + 3.0);
+  const maxKm = opts.maxExtraKm ?? clampedDetour * 2 * ROAD_WINDING;
+  const maxMinutes = opts.maxExtraMinutes ?? Infinity;
+  const excluded = { highway: 0, automate: 0, closed: 0, price: 0, age: 0, autonomy: 0, km: 0, minutes: 0 };
 
   const raw = [];
   const visitedStationIds = new Set();
@@ -537,47 +544,34 @@ export function optimizeForRoute(allStations, opts) {
     visitedStationIds.add(st.id);
 
     if (st.lat < bbox.minLat || st.lat > bbox.maxLat || st.lon < bbox.minLon || st.lon > bbox.maxLon) return;
-    if (avoidHighwayStations && st.isHighway) return;
-    if (only24h && !st.is24h) return;
-    if (onlyOpenNow && !evaluateOpenStatus(st, currentParisTime).isOpenFuel) return;
-
-    const entry = getAvailablePrice(st, fuelId);
-    if (!entry || !isFreshEnough(entry.ts, maxPriceAgeDays, now)) return;
-
     const proj = projectOntoPolylineWithin(st, sampled, clampedDetour);
     if (!proj) return;
+    if (avoidHighwayStations && st.isHighway) { excluded.highway++; return; }
+    if (only24h && !st.is24h) { excluded.automate++; return; }
+    if (onlyOpenNow && !evaluateOpenStatus(st, currentParisTime).isOpenFuel) { excluded.closed++; return; }
 
-    const alongRoadKm = Math.min(totalRouteKm, proj.alongKm * chordToRoadScale);
-
-    const onActiveHighwayArea = st.isHighway && !route.avoidHighways && proj.lateralKm <= 0.40;
-    let roundTripKm = onActiveHighwayArea ? 0.2 : 2 * proj.lateralKm * ROAD_WINDING;
-    let detourMins = onActiveHighwayArea ? 1 : Math.max(1, Math.round((roundTripKm / DETOUR_SPEED_KMH) * 60));
-    let detourVerified = false;
-    let exceedsRealDetour = false;
+    const entry = getAvailablePrice(st, fuelId);
+    if (!entry) { excluded.price++; return; }
+    if (!isFreshEnough(entry.ts, maxPriceAgeDays, now)) { excluded.age++; return; }
 
     const verified = realDetours?.get(st.id);
-    if (verified && Number.isFinite(verified.detourKm)) {
-      roundTripKm = Math.max(0.1, verified.detourKm);
-      detourMins = Math.max(1, verified.detourMinutes);
-      detourVerified = true;
-      if (!onActiveHighwayArea && roundTripKm > maxAllowedRealRoundTripKm) {
-        exceedsRealDetour = true;
-      }
-    }
-
-    if (maxReachableKm && maxReachableKm > 0) {
-      if (alongRoadKm + roundTripKm * 0.5 > maxReachableKm) return;
-    }
-
+    const detourVerified = Number.isFinite(verified?.detourKm) && Number.isFinite(verified?.detourMinutes);
+    const roundTripKm = detourVerified ? Math.max(0, verified.detourKm) : 2 * proj.lateralKm * ROAD_WINDING;
+    const detourMins = detourVerified ? Math.max(0, verified.detourMinutes) : roundTripKm / DETOUR_SPEED_KMH * 60;
+    const reachVerified = detourVerified && Number.isFinite(verified.toStationKm);
+    const alongKm = reachVerified ? verified.toStationKm
+      : Math.min(totalRouteKm, proj.alongKm * chordToRoadScale) + roundTripKm / 2;
+    const reason = maxReachableKm && alongKm > maxReachableKm ? 'autonomy'
+      : roundTripKm > maxKm ? 'km' : detourMins > maxMinutes ? 'minutes' : null;
+    if (reason) excluded[reason]++;
+    const fillCost = entry.price * tankLiters;
+    const detourCost = roundTripKm / 100 * consumption * entry.price;
     raw.push({
-      station: st,
-      entry,
-      lateralKm: proj.lateralKm,
-      alongKm: alongRoadKm,
-      roundTripKm,
-      detourMins,
-      detourVerified,
-      exceedsRealDetour
+      station: st, entry, distanceFromRouteKm: proj.lateralKm, alongKm, reachVerified,
+      progress: Math.max(0, Math.min(1, alongKm / totalRouteKm)),
+      roundTripDetourKm: roundTripKm, detourMinutes: Math.ceil(detourMins),
+      detourVerified, exceedsRealDetour: Boolean(reason), reason,
+      fillCost, detourCost, netCost: fillCost + detourCost
     });
   };
 
@@ -585,15 +579,13 @@ export function optimizeForRoute(allStations, opts) {
   if (spatialIndex && spatialIndex.cells && sampled.segGrid && sampled.segGrid.size > 0 && Math.abs(spatialIndex.cellDeg - sampled.cellDeg) < 1e-6) {
     const cd = spatialIndex.cellDeg;
     const cellRadiusLat = Math.ceil((clampedDetour / KM_PER_DEG_LAT) / cd);
-    const cosMid = Math.max(0.25, Math.cos(((bbox.minLat + bbox.maxLat) * 0.5) * DEG2RAD));
+    const cosMid = Math.max(0.25, Math.cos(Math.max(Math.abs(bbox.minLat), Math.abs(bbox.maxLat)) * DEG2RAD));
     const cellRadiusLon = Math.ceil((clampedDetour / (KM_PER_DEG_LAT * cosMid)) / cd);
     const candidateCellKeys = new Set();
 
     for (const key of sampled.segGrid.keys()) {
-      const shifted = key - 2000 * 8192 - 2000;
       const baseRow = Math.floor((key / 8192)) - 2000;
       const baseCol = (key % 8192) - 2000;
-      void shifted;
       for (let dr = -cellRadiusLat; dr <= cellRadiusLat; dr++) {
         for (let dc = -cellRadiusLon; dc <= cellRadiusLon; dc++) {
           candidateCellKeys.add(cellKey(baseRow + dr, baseCol + dc));
@@ -610,146 +602,46 @@ export function optimizeForRoute(allStations, opts) {
   }
 
   const tripLiters = (totalRouteKm / 100) * consumption;
-  if (!raw.length) {
-    return {
-      route,
-      fuelId,
-      maxDetourKm: clampedDetour,
-      bestByPrice: null,
-      bestByNet: null,
-      trappedCheapStation: null,
-      stations: [],
-      avgPrice: 0,
-      maxPrice: 0,
-      minPrice: 0,
-      tripLiters,
-      tripCostBest: 0,
-      hasVerifiedDetours: false
-    };
+  const stations = raw.filter(it => !it.reason);
+  const byNet = (a, b) => a.netCost - b.netCost || a.detourMinutes - b.detourMinutes || a.roundTripDetourKm - b.roundTripDetourKm;
+  const byPrice = (a, b) => a.entry.price - b.entry.price || byNet(a, b);
+  const byDetour = (a, b) => a.roundTripDetourKm - b.roundTripDetourKm || byNet(a, b);
+  const minimum = (list, compare) => list.reduce((best, it) => !best || compare(it, best) < 0 ? it : best, null);
+  const bestByNet = minimum(stations, byNet);
+  const bestByPrice = minimum(stations, byPrice);
+  const shortest = minimum(stations, byDetour);
+  const rejected = minimum(raw.filter(it => it.reason && it.reason !== 'autonomy' && it.detourVerified), byPrice);
+  const avgPrice = stations.length ? stations.reduce((sum, it) => sum + it.entry.price, 0) / stations.length : null;
+  const maxPrice = stations.length ? Math.max(...stations.map(it => it.entry.price)) : null;
+  for (const it of stations) {
+    it.netSavingsAvg = avgPrice * tankLiters - it.netCost;
+    it.netSavingsMax = maxPrice * tankLiters - it.netCost;
   }
-
-  let sum = 0, minP = Infinity, maxP = -Infinity;
-  let hasVerifiedDetours = false;
-  for (let i = 0; i < raw.length; i++) {
-    const c = raw[i];
-    const p = c.entry.price;
-    sum += p;
-    if (p < minP) minP = p;
-    if (p > maxP) maxP = p;
-    if (c.detourVerified) hasVerifiedDetours = true;
-  }
-  const avgPrice = sum / raw.length;
-  const avgFill = avgPrice * tankLiters;
-  const maxFill = maxP * tankLiters;
-
-  let bestByPrice = null;
-  let bestByNet = null;
-  let trappedCheapStation = null;
-
-  const enriched = raw.map((c) => {
-    const p = c.entry.price;
-    const fillCost = p * tankLiters;
-    const detourCost = (c.roundTripKm / 100) * consumption * p;
-    const netCost = fillCost + detourCost;
-    const item = {
-      station: c.station,
-      entry: c.entry,
-      distanceFromRouteKm: c.lateralKm,
-      roundTripDetourKm: c.roundTripKm,
-      detourMinutes: c.detourMins,
-      detourVerified: c.detourVerified,
-      exceedsRealDetour: c.exceedsRealDetour,
-      alongKm: c.alongKm,
-      progress: Math.min(1, Math.max(0, c.alongKm / totalRouteKm)),
-      fillCost,
-      detourCost,
-      netCost,
-      netSavingsAvg: avgFill - netCost,
-      netSavingsMax: maxFill - netCost
-    };
-
-    // O15 : Recherche linéaire O(n) de bestByPrice et bestByNet (hors pièges d'échangeur hors tolérance)
-    if (!item.exceedsRealDetour) {
-      if (
-        !bestByPrice ||
-        item.entry.price < bestByPrice.entry.price ||
-        (item.entry.price === bestByPrice.entry.price && item.roundTripDetourKm < bestByPrice.roundTripDetourKm)
-      ) {
-        bestByPrice = item;
-      }
-      if (
-        !bestByNet ||
-        item.netCost < bestByNet.netCost ||
-        (item.netCost === bestByNet.netCost && item.roundTripDetourKm < bestByNet.roundTripDetourKm)
-      ) {
-        bestByNet = item;
-      }
-    } else if (!trappedCheapStation || item.entry.price < trappedCheapStation.entry.price) {
-      trappedCheapStation = item;
-    }
-
-    return item;
-  });
-
-  // Repli si tous les candidats dépassaient la tolérance après vérification routière
-  if (!bestByNet) {
-    for (let i = 0; i < enriched.length; i++) {
-      const it = enriched[i];
-      if (!bestByNet || it.netCost < bestByNet.netCost) bestByNet = it;
-      if (!bestByPrice || it.entry.price < bestByPrice.entry.price) bestByPrice = it;
-    }
-  }
-
-  const sorted = [...enriched];
-  if (sortOrder === 'LOWEST_PRICE') {
-    sorted.sort((a, b) => a.entry.price - b.entry.price || a.roundTripDetourKm - b.roundTripDetourKm);
-  } else if (sortOrder === 'ALONG_ROUTE') {
-    sorted.sort((a, b) => a.alongKm - b.alongKm);
-  } else if (sortOrder === 'MIN_DETOUR') {
-    sorted.sort((a, b) => a.roundTripDetourKm - b.roundTripDetourKm || a.entry.price - b.entry.price);
-  } else {
-    sorted.sort((a, b) => Number(a.exceedsRealDetour) - Number(b.exceedsRealDetour) || a.netCost - b.netCost || a.roundTripDetourKm - b.roundTripDetourKm);
-  }
-
-  const winner = bestByNet || bestByPrice;
+  const verifiedCount = stations.filter(it => it.detourVerified).length;
+  stations.sort(sortOrder === 'LOWEST_PRICE' ? byPrice : sortOrder === 'ALONG_ROUTE'
+    ? (a, b) => a.alongKm - b.alongKm : sortOrder === 'MIN_DETOUR' ? byDetour : byNet);
   return {
-    route,
-    fuelId,
-    maxDetourKm: clampedDetour,
-    bestByPrice,
-    bestByNet,
-    trappedCheapStation: (trappedCheapStation && winner && trappedCheapStation.entry.price < winner.entry.price)
-      ? trappedCheapStation
-      : null,
-    stations: sorted,
-    avgPrice,
-    maxPrice: maxP,
-    minPrice: minP,
-    tripLiters,
-    tripCostBest: tripLiters * (winner ? winner.entry.price : avgPrice),
-    hasVerifiedDetours
+    route, fuelId, maxDetourKm: clampedDetour, bestByPrice, bestByNet, shortest,
+    trappedCheapStation: rejected && bestByNet && rejected.entry.price < bestByNet.entry.price ? rejected : null,
+    stations, excluded, avgPrice, maxPrice, minPrice: bestByPrice?.entry.price ?? null,
+    tripLiters, tripCostBest: bestByNet ? tripLiters * bestByNet.entry.price : null,
+    verifiedCount, hasVerifiedDetours: verifiedCount > 0,
+    // Un détour géométrique trop élevé peut encore être admissible par la route.
+    candidates: raw.filter(it => !it.detourVerified && (!maxReachableKm || haversineKm(route.origin, it.station) <= maxReachableKm))
+      .sort((a, b) => Number(!!a.reason) - Number(!!b.reason) || byNet(a, b))
   };
 }
 
-/**
- * Sélectionne les N meilleurs candidats du corridor dont le détour routier réel mérite d'être vérifié via l'API IGN (A1).
- * @param {ReturnType<typeof optimizeForRoute>} opt
- * @param {number} [maxCandidates]
- */
-export function pickCandidatesForRealDetour(opt, maxCandidates = 8) {
-  if (!opt || !opt.stations || !opt.stations.length) return [];
-  // Trie par coût net estimé croissant pour tester en priorité les meilleures opportunités
-  const byPotential = [...opt.stations]
-    .filter((s) => !(s.station.isHighway && !opt.route.avoidHighways && s.distanceFromRouteKm <= 0.35))
-    .sort((a, b) => a.netCost - b.netCost);
-  return byPotential.slice(0, maxCandidates).map((s) => s.station);
+export function pickCandidatesForRealDetour(opt, maxCandidates = 8, attempted = new Set()) {
+  return (opt?.candidates || []).filter(it => !attempted.has(it.station.id))
+    .slice(0, maxCandidates).map(it => it.station);
 }
 
 /**
  * Calcule les moyennes nationales et le surcoût autoroutier par carburant.
  * @param {any[]} stations
  */
-export function computeNationalStats(stations) {
+export function computeNationalStats(stations, maxAgeDays = 7, now = Date.now()) {
   /** @type {Record<string, any>} */
   const stats = {};
   if (!stations || !stations.length) return stats;
@@ -760,7 +652,7 @@ export function computeNationalStats(stations) {
     for (let i = 0; i < stations.length; i++) {
       const st = stations[i];
       const e = getAvailablePrice(st, f.id);
-      if (!e || e.price < 0.35 || e.price > 4.5) continue;
+      if (!e || !isFreshEnough(e.ts, Math.min(7, maxAgeDays), now)) continue;
       sum += e.price;
       count++;
       if (st.isHighway) { hwySum += e.price; hwyCnt++; }

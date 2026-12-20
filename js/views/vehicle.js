@@ -3,7 +3,9 @@
 
 import { FUEL_TYPES, FUEL_BY_ID, Formatters, analyzeDetourBreakEven } from '../engine.js';
 import { GPS_APPS } from '../api.js';
-import { APP_VERSION, THEME_NAME, SW_CACHE_VERSION, state, updateSettings } from '../state.js';
+import { LIMITS, fuelChange } from '../config.js';
+import { preserveChipRowScroll } from '../ui.js';
+import { APP_VERSION, THEME_NAME, state, updateSettings } from '../state.js';
 import { icon } from '../icons.js';
 import { $, esc, renderEuBadge, renderSparklineSvg } from '../ui.js';
 
@@ -41,7 +43,13 @@ export function renderVehicleTab() {
   const refPrice = state.nationalStats[fuel.id]?.avg || 1.78;
   const primaryTrend = state.priceTrends?.fuels?.[fuel.id] || null;
 
-  root.innerHTML = `
+  const focused = document.activeElement;
+  // Ne pas perdre le curseur ni une décimale en cours de saisie pendant la synchronisation.
+  if (root.contains(focused) && focused.type === 'number' &&
+      focused.valueAsNumber !== (focused.id === 'prefTankNum' ? s.tankFillLiters : s.consumptionL100)) return;
+  const privacyOpen = root.querySelector('#localPrivacy')?.open;
+  preserveChipRowScroll(root, () => {
+    root.innerHTML = `
     <div class="card">
       <div class="section-head-row">
         ${icon('directionsCar', 18)}
@@ -86,18 +94,23 @@ export function renderVehicleTab() {
 
       <div class="slider-panel">
         <div class="slider-header">
-          <label for="prefDetour">Détour maximal par défaut (Trajet)</label>
+          <label for="prefDetour">Distance au tracé par défaut</label>
           <span id="prefDetourVal" class="slider-val">± ${s.defaultMaxDetourKm.toFixed(1).replace('.', ',')} km</span>
         </div>
-        <input id="prefDetour" type="range" min="0.5" max="20" step="0.5" value="${s.defaultMaxDetourKm}">
+        <input id="prefDetour" type="range" min="${LIMITS.lateral[0]}" max="${LIMITS.lateral[1]}" step="0.5" value="${s.defaultMaxDetourKm}">
       </div>
 
+      ${[['defaultExtraKm', 'Détour maximal aller-retour', LIMITS.distance, 0.5, 'km'],
+        ['defaultExtraMinutes', 'Durée supplémentaire maximale', LIMITS.minutes, 1, 'min']].map(([key,title,bounds,step,unit]) =>
+        `<div class="slider-panel"><div class="slider-header"><label for="${key}">${title}</label>
+        <span id="${key}Out" class="slider-val">${String(s[key]).replace('.', ',')} ${unit}</span></div>
+        <input type="range" id="${key}" min="${bounds[0]}" max="${bounds[1]}" step="${step}" value="${s[key]}"></div>`).join('')}
       <div class="slider-panel">
         <div class="slider-header">
           <label for="prefRadius">Rayon de recherche (Autour)</label>
           <span id="prefRadiusVal" class="slider-val">${s.nearbyRadiusKm} km</span>
         </div>
-        <input id="prefRadius" type="range" min="5" max="50" step="1" value="${s.nearbyRadiusKm}">
+        <input id="prefRadius" type="range" min="${LIMITS.radius[0]}" max="${LIMITS.radius[1]}" step="1" value="${s.nearbyRadiusKm}">
       </div>
 
       <div class="toggle-row">
@@ -135,22 +148,22 @@ export function renderVehicleTab() {
         <div class="slider-header">
           <label for="prefTank">Volume moyen d'un plein</label>
           <div class="inline-num-wrap">
-            <input id="prefTankNum" class="inline-num-input" type="number" min="10" max="120" step="1" value="${s.tankFillLiters}" aria-label="Volume d'un plein en litres">
+            <input id="prefTankNum" class="inline-num-input" type="number" min="${LIMITS.tank[0]}" max="${LIMITS.tank[1]}" step="1" value="${s.tankFillLiters}" aria-label="Volume d'un plein en litres">
             <span class="slider-val">L</span>
           </div>
         </div>
-        <input id="prefTank" type="range" min="15" max="100" step="1" value="${s.tankFillLiters}">
+        <input id="prefTank" type="range" min="${LIMITS.tank[0]}" max="${LIMITS.tank[1]}" step="1" value="${s.tankFillLiters}">
       </div>
 
       <div class="slider-panel">
         <div class="slider-header">
           <label for="prefConso">Consommation moyenne du véhicule</label>
           <div class="inline-num-wrap">
-            <input id="prefConsoNum" class="inline-num-input" type="number" min="2.5" max="25" step="0.1" value="${s.consumptionL100}" aria-label="Consommation en litres aux 100 km">
+            <input id="prefConsoNum" class="inline-num-input" type="number" min="${LIMITS.consumption[0]}" max="${LIMITS.consumption[1]}" step="0.1" value="${s.consumptionL100}" aria-label="Consommation en litres aux 100 km">
             <span class="slider-val">L/100 km</span>
           </div>
         </div>
-        <input id="prefConso" type="range" min="3" max="16" step="0.1" value="${s.consumptionL100}">
+        <input id="prefConso" type="range" min="${LIMITS.consumption[0]}" max="${LIMITS.consumption[1]}" step="0.1" value="${s.consumptionL100}">
       </div>
 
       <div class="slider-panel">
@@ -165,8 +178,8 @@ export function renderVehicleTab() {
           ${icon('queryStats', 18)}
           <span class="section-label">OBSERVATOIRE NATIONAL &amp; TENDANCES 7 / 30 JOURS</span>
         </div>
-        <div class="muted" style="margin-bottom:8px">Moyennes temps réel calculées sur ${state.stations.length} stations référencées en France.</div>
-        ${primaryTrend ? `
+        <div class="muted" style="margin-bottom:8px">Prix de moins de 7 jours, hors ruptures. Effectif par carburant. Variations calculées uniquement aux dates disponibles.</div>
+        ${primaryTrend?.advice ? `
           <div class="trend-advice-box ${primaryTrend.trend}">
             <span><strong>${esc(fuel.shortLabel)}</strong> : ${esc(primaryTrend.advice)}</span>
           </div>` : ''}
@@ -189,8 +202,9 @@ export function renderVehicleTab() {
                   <div style="font-size:10.5px;color:var(--mint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Moins cher France : ${esc(st.cheapestLabel)}</div>
                   ${tr ? `
                     <div class="pills-line" style="margin-top:4px;margin-bottom:0">
-                      <span class="status-pill ${d7Cls}">7j : ${d7 > 0 ? '+' : ''}${d7.toFixed(1).replace('.', ',')} cts</span>
-                      <span class="status-pill ${d30Cls}">30j : ${d30 > 0 ? '+' : ''}${d30.toFixed(1).replace('.', ',')} cts</span>
+                      ${d7 !== null ? `<span class="status-pill ${d7Cls}">7 j · ${d7 > 0 ? '+' : ''}${d7.toFixed(1).replace('.', ',')} cts</span>` : ''}
+                      ${d30 !== null ? `<span class="status-pill ${d30Cls}">30 j · ${d30 > 0 ? '+' : ''}${d30.toFixed(1).replace('.', ',')} cts</span>` : ''}
+                      <small class="muted">${esc(tr.series[0].day)} – ${esc(tr.series.at(-1).day)}</small>
                     </div>` : ''}
                 </div>
               </div>
@@ -203,6 +217,13 @@ export function renderVehicleTab() {
         }).join('')}
       </div>` : ''}
 
+    <details class="card privacy" id="localPrivacy" ${privacyOpen ? 'open' : ''}>
+      <summary>Confidentialité et données locales</summary>
+      <p>Les recherches et coordonnées sont envoyées à l’IGN, avec secours BAN pour les adresses et OSRM pour les trajets. La carte charge les zones consultées chez Esri ou OpenStreetMap. Le guidage transmet les points au GPS choisi.</p>
+      <p>Les réglages, favoris, lieux, trajets et alertes restent sur cet appareil. Les derniers prix enregistrés sont consultables hors ligne. Les nouveaux calculs routiers, les fonds de carte et les actualisations nécessitent Internet.</p>
+      <p>${state.settings.places.length} lieux · ${state.settings.savedRoutes.length} trajets · ${state.settings.favorites.length} favoris · ${state.settings.watches.length} alertes actives</p>
+      <button type="button" class="btn-outline" id="forgetData">Effacer les données personnelles</button>
+    </details>
     <div class="card">
       <div class="section-head-row" style="color:var(--muted)">
         ${icon('info', 17)}
@@ -218,9 +239,13 @@ export function renderVehicleTab() {
           <span class="version-val">${esc(THEME_NAME)}</span>
         </div>
         <div class="version-row">
-          <span class="version-key">Cache Service Worker</span>
-          <span class="version-val">${esc(SW_CACHE_VERSION)}</span>
+          <span class="version-key">Dernière synchronisation</span>
+          <span class="version-val">${state.syncMeta ? new Date(state.syncMeta.lastSyncMs).toLocaleString('fr-FR') : 'Aucune'}</span>
         </div>
+        ${state.syncMeta?.decodedBytes ? `<div class="version-row">
+          <span class="version-key">Flux décompressé et durée</span>
+          <span class="version-val">${(state.syncMeta.decodedBytes / 1e6).toFixed(1).replace('.', ',')} Mo · ${(state.syncMeta.durationMs / 1000).toFixed(1).replace('.', ',')} s</span>
+        </div>` : ''}
         <div class="version-row">
           <span class="version-key">Moteur cartographique</span>
           <span class="version-val">Leaflet 1.9.4</span>
@@ -229,13 +254,23 @@ export function renderVehicleTab() {
     </div>
   `;
 
+  });
+  $('forgetData').onclick = () => {
+    if (!window.confirm('Effacer les lieux, trajets, favoris et alertes sur cet appareil ?')) return;
+    updateSettings({ places: [], savedRoutes: [], favorites: [], watches: [], notifications: [], unread: 0, startPlace: '' });
+    if (state.storageError) window.alert('Impossible de modifier le stockage local.');
+    else window.location.reload();
+  };
+  for (const key of ['defaultExtraKm', 'defaultExtraMinutes']) {
+    const control = $(key);
+    control.oninput = () => $(key + 'Out').textContent = control.value.replace('.', ',') + (key === 'defaultExtraKm' ? ' km' : ' min');
+    control.onchange = () => updateSettings({ [key]: Number(control.value) });
+  }
+
   root.querySelectorAll('[data-gfuel]').forEach((b) => {
     /** @type {HTMLElement} */ (b).onclick = () => {
       const fid = /** @type {HTMLElement} */ (b).dataset.gfuel || 'E10';
-      updateSettings({
-        primaryFuel: fid,
-        secondaryFuel: s.secondaryFuel === fid ? null : s.secondaryFuel
-      }, () => onGlobalRefreshFn?.());
+      updateSettings(fuelChange(s, fid), () => onGlobalRefreshFn?.());
     };
   });
 
@@ -261,7 +296,7 @@ export function renderVehicleTab() {
       if (lbl) lbl.textContent = `± ${v.toFixed(1).replace('.', ',')} km`;
     };
     prefDetour.onchange = () => {
-      updateSettings({ defaultMaxDetourKm: Number(prefDetour.value) }, () => onGlobalRefreshFn?.());
+      updateSettings({ defaultMaxDetourKm: Number(prefDetour.value) });
     };
   }
 
@@ -272,7 +307,7 @@ export function renderVehicleTab() {
       if (lbl) lbl.textContent = `${prefRadius.value} km`;
     };
     prefRadius.onchange = () => {
-      updateSettings({ nearbyRadiusKm: Number(prefRadius.value) }, () => onGlobalRefreshFn?.());
+      updateSettings({ nearbyRadiusKm: Number(prefRadius.value) });
     };
   }
 
@@ -302,8 +337,8 @@ export function renderVehicleTab() {
   const prefConsoNum = /** @type {HTMLInputElement | null} */ ($('prefConsoNum'));
 
   const refreshBreakEvenPreview = () => {
-    const t = Number(prefTankNum?.value || s.tankFillLiters);
-    const c = Number(prefConsoNum?.value || s.consumptionL100);
+    const t = Number(prefTankNum?.value || state.settings.tankFillLiters);
+    const c = Number(prefConsoNum?.value || state.settings.consumptionL100);
     const host = $('breakEvenHost');
     if (host) host.innerHTML = renderBreakEvenRowsHtml(t, c, refPrice);
   };
@@ -313,12 +348,13 @@ export function renderVehicleTab() {
       prefTankNum.value = prefTank.value;
       refreshBreakEvenPreview();
     };
-    prefTank.onchange = () => updateSettings({ tankFillLiters: Number(prefTank.value) }, () => onGlobalRefreshFn?.());
+    prefTank.onchange = () => updateSettings({ tankFillLiters: Number(prefTank.value) });
     prefTankNum.onchange = () => {
-      const clamped = Math.min(120, Math.max(10, Math.round(Number(prefTankNum.value) || 45)));
+      const clamped = Math.min(LIMITS.tank[1], Math.max(LIMITS.tank[0], Math.round(Number(prefTankNum.value) || 45)));
       prefTankNum.value = String(clamped);
-      prefTank.value = String(Math.min(100, Math.max(15, clamped)));
-      updateSettings({ tankFillLiters: clamped }, () => onGlobalRefreshFn?.());
+      prefTank.value = String(clamped);
+      updateSettings({ tankFillLiters: clamped });
+      refreshBreakEvenPreview();
     };
   }
 
@@ -327,12 +363,13 @@ export function renderVehicleTab() {
       prefConsoNum.value = Number(prefConso.value).toFixed(1);
       refreshBreakEvenPreview();
     };
-    prefConso.onchange = () => updateSettings({ consumptionL100: Number(prefConso.value) }, () => onGlobalRefreshFn?.());
+    prefConso.onchange = () => updateSettings({ consumptionL100: Number(prefConso.value) });
     prefConsoNum.onchange = () => {
-      const clamped = Math.round(Math.min(25, Math.max(2.5, Number(prefConsoNum.value) || 6.2)) * 10) / 10;
+      const clamped = Math.round(Math.min(LIMITS.consumption[1], Math.max(LIMITS.consumption[0], Number(prefConsoNum.value) || 6.2)) * 10) / 10;
       prefConsoNum.value = String(clamped);
-      prefConso.value = String(Math.min(16, Math.max(3, clamped)));
-      updateSettings({ consumptionL100: clamped }, () => onGlobalRefreshFn?.());
+      prefConso.value = String(clamped);
+      updateSettings({ consumptionL100: clamped });
+      refreshBreakEvenPreview();
     };
   }
 }

@@ -1,4 +1,5 @@
-const CACHE_NAME = 'octane-pwa-v6';
+const CACHE_PREFIX = 'octane-pwa:' + self.registration.scope + ':';
+const CACHE_NAME = CACHE_PREFIX + 'v10';
 
 const APP_SHELL = [
   './',
@@ -11,6 +12,10 @@ const APP_SHELL = [
   './vendor/leaflet/leaflet.css',
   './vendor/leaflet/leaflet.js',
   './js/app.js',
+  './js/config.js',
+  './js/dataset.js',
+  './js/alerts.js',
+  './js/views/library.js',
   './js/api.js',
   './js/engine.js',
   './js/state.js',
@@ -48,20 +53,19 @@ self.addEventListener('install', (event) => {
           )
         )
       )
-      .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
+    event.waitUntil(self.skipWaiting());
   }
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter(k => (k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME) || /^octane-pwa-v[1-6]$/.test(k)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

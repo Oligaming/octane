@@ -5,7 +5,9 @@ import { FUEL_BY_ID, QUICK_CITIES, Formatters, getAvailablePrice } from '../engi
 import { SERVICE_FILTERS } from '../services.js';
 import { getParisDayAndMinutes } from '../hours.js';
 import { openNavigationToStation } from '../api.js';
-import { state, updateSettings, recomputeNearby, toggleFavorite } from '../state.js';
+import { openPlaces } from './library.js';
+import { exclusionText, freshnessNote, setListContent } from '../ui.js';
+import { state, setCenter, updateSettings, recomputeNearby, toggleFavorite } from '../state.js';
 import { attachAddressAutocomplete } from '../autocomplete.js';
 import { openDetailSheet } from './sheet.js';
 import { icon } from '../icons.js';
@@ -44,6 +46,14 @@ export function initAroundView(deps) {
   onGlobalRefreshFn = deps.onGlobalRefresh;
 }
 
+export function clearAroundInput() { aroundAutocomplete?.setValue(''); }
+
+function usePlace(point, name, address = name) {
+  setCenter(point, name, address);
+  clearAroundInput();
+  renderAroundTab();
+}
+
 function ensureAroundShellMounted() {
   const root = $('view-around');
   if (!root || root.dataset.mounted === '1') return root;
@@ -73,17 +83,15 @@ function ensureAroundShellMounted() {
     listEl,
     clearBtnEl,
     onInputChange: (val) => {
+      if (state.locatingGpsTarget === 'around') {
+        state.locationSeq++;
+        state.locatingGpsTarget = null;
+        renderAroundTab();
+      }
       state.cityQuery = val;
     },
     onSelect: (s) => {
-      state.centerLabel = s.city || s.label;
-      state.center = { lat: s.lat, lon: s.lon };
-      state.usingGps = false;
-      state.cityQuery = '';
-      state.nearbyDisplayLimit = 40;
-      aroundAutocomplete?.setValue('');
-      recomputeNearby();
-      renderAroundTab();
+      usePlace(s, s.label);
     }
   });
 
@@ -111,6 +119,20 @@ function ensureAroundShellMounted() {
     const btn = /** @type {HTMLElement | null} */ (e.target)?.closest('button');
     if (!btn) return;
 
+    if (btn.id === 'places') {
+      openPlaces('around', place => usePlace(place, place.name, place.label));
+      return;
+    }
+    if (btn.dataset.quickPlace) {
+      const place = state.settings.places.find(p => p.id === btn.dataset.quickPlace);
+      if (place) usePlace(place, place.name, place.label);
+      return;
+    }
+    if (btn.id === 'allFilters') {
+      state.filtersExpanded = !state.filtersExpanded;
+      renderAroundTab();
+      return;
+    }
     if (btn.id === 'chipGpsCenter') {
       requestGpsFn?.('around');
       return;
@@ -118,14 +140,7 @@ function ensureAroundShellMounted() {
     if (btn.dataset.qcity) {
       const c = QUICK_CITIES.find((x) => x.name === btn.dataset.qcity);
       if (!c) return;
-      state.centerLabel = c.name;
-      state.center = { lat: c.lat, lon: c.lon };
-      state.usingGps = false;
-      state.cityQuery = '';
-      state.nearbyDisplayLimit = 40;
-      aroundAutocomplete?.setValue('');
-      recomputeNearby();
-      renderAroundTab();
+      usePlace(c, c.name);
       return;
     }
     if (btn.dataset.radius) {
@@ -185,7 +200,6 @@ function ensureAroundShellMounted() {
       state.nearbyFavOnly = false;
       state.nearbyServiceId = null;
       state.nearbyDisplayLimit = 40;
-      updateSettings({ nearbyRadiusKm: Math.max(25, state.settings.nearbyRadiusKm) }, () => onGlobalRefreshFn?.());
       recomputeNearby();
       renderAroundTab();
       return;
@@ -248,9 +262,7 @@ export function renderAroundTab() {
         <div style="color:var(--primary);margin-bottom:8px">${icon('localGasStation', 30)}</div>
         <div style="font-weight:700">Aucune station ${esc(fuel.shortLabel)} trouvée</div>
         <div class="muted" style="margin:6px 0 12px">Élargissez le rayon (25 ou 40 km) ou assouplissez les filtres actifs.</div>
-        ${hasActiveFilters || state.settings.nearbyRadiusKm < 25
-          ? `<button type="button" id="btnResetAroundFilters" class="btn-outline" style="max-width:250px">Réinitialiser filtres &amp; élargir (25 km)</button>`
-          : ''}
+        ${state.settings.nearbyRadiusKm < 25 ? '<button type="button" class="btn-outline" data-radius="25">Élargir à 25 km</button>' : ''}
       </div>`;
   } else {
     const visible = matches.slice(0, state.nearbyDisplayLimit);
@@ -264,29 +276,30 @@ export function renderAroundTab() {
       const freshAlert = renderFreshnessAlertPill(m.entry.ts, nowMs);
 
       return `
-        <article class="station-card ${isBest ? 'best' : ''}" role="button" tabindex="0" data-open-st="${m.station.id}" aria-label="${esc(m.station.brand)} à ${Formatters.distanceKm(m.distanceKm)}, ${Formatters.pricePerLiter(m.entry.price)}">
+        <article class="station-card ${isBest ? 'best' : ''}"><button type="button" class="station-open" data-open-st="${m.station.id}" aria-label="${esc(m.station.brand)} à ${Formatters.distanceKm(m.distanceKm)}, ${Formatters.pricePerLiter(m.entry.price)}"></button>
           <div class="station-top">
             ${renderBrandMonogram(m.station.brand)}
             <div class="station-info">
               <div class="pills-line">
-                ${isBest ? `<span class="status-pill pill-mint">N°1 RECOMMANDÉ</span>` : ''}
+                ${isBest ? `<span class="status-pill pill-mint">${({CLOSEST:'PLUS PROCHE',FRESHEST:'PLUS RÉCENT',LOWEST_PRICE:'MOINS CHER'})[state.nearbySort] || 'MEILLEUR COMPROMIS'}</span>` : ''}
                 ${m.station.isHighway ? `<span class="status-pill pill-cobalt">AUTOROUTE</span>` : ''}
                 ${openPill}
                 ${deltaCts <= -2 ? `<span class="status-pill pill-mint">−${Math.abs(deltaCts)} cts vs moy.</span>` : (deltaCts >= 9 ? `<span class="status-pill pill-alert">+${deltaCts} cts vs moy.</span>` : '')}
                 ${freshAlert}
-                ${secEntry && secFuel ? `<span class="status-pill pill-cobalt">+ ${esc(secFuel.shortLabel)} ${secEntry.price.toFixed(3).replace('.', ',')}</span>` : ''}
+                ${secEntry && secFuel ? `<span class="status-pill pill-cobalt">+ ${esc(secFuel.shortLabel)} ${secEntry.price.toFixed(3).replace('.', ',')} · ${freshnessNote(secEntry)}</span>` : ''}
               </div>
               <div class="station-name">${esc(m.station.brand)}</div>
               <div class="station-addr">${esc(stationSubtitle(m.station))}</div>
             </div>
             ${renderTotem(m.entry.price, isBest)}
           </div>
+          ${isBest && state.nearbySort === 'SMART_SCORE' ? `<div class="score-note">Plein ${Formatters.currency(m.fullTankCost)} + aller-retour estimé ${Formatters.currency(m.travelCost)} + distance ${Formatters.currency(m.penalty)} (0,08 €/km à vol d’oiseau). Score ${Formatters.currency(m.smartScore)}.</div>` : ''}
           <div class="station-bottom">
             <div class="station-meta-line">
               <span style="color:var(--alert);display:inline-flex">${icon('place', 14)}</span>
               <strong style="color:var(--text)">${Formatters.distanceKm(m.distanceKm)}</strong>
               <span style="display:inline-flex;margin-left:3px">${icon('schedule', 14)}</span>
-              <span>${Formatters.freshness(m.entry.ts, nowMs)}</span>
+              <span>${Formatters.freshness(m.entry.ts, nowMs)}${isBest ? ' · Synchro ' + Formatters.freshness(state.syncMeta?.lastSyncMs, nowMs).toLowerCase() : ''}</span>
             </div>
             <div class="station-actions">
               <span style="font-weight:700;color:${isBest ? 'var(--mint)' : 'var(--muted)'}">${state.settings.tankFillLiters}L : ${Formatters.currency(m.fullTankCost)}</span>
@@ -302,8 +315,15 @@ export function renderAroundTab() {
   }
 
   preserveChipRowScroll(dynBody, () => {
-    dynBody.innerHTML = `
-      <div class="chip-row" data-row-key="cities">
+    setListContent(dynBody, `
+      <div class="chip-row" data-row-key="locations">
+        <button type="button" class="chip" id="places">${icon('bookmarkAdd', 16)} Mes lieux</button>
+        ${['Domicile','Travail'].map(name => {
+          const p = state.settings.places.find(x => x.name.toLowerCase() === name.toLowerCase());
+          return p ? `<button type="button" class="chip" data-quick-place="${esc(p.id)}">${esc(p.name)}</button>` : '';
+        }).join('')}
+        ${state.settings.places.filter(p => !/^(domicile|travail)$/i.test(p.name)).map(p =>
+          `<button type="button" class="chip" data-quick-place="${esc(p.id)}">${esc(p.name)}</button>`).join('')}
         <button type="button" id="chipGpsCenter" class="chip cobalt ${state.usingGps ? 'active' : ''}" aria-pressed="${state.usingGps}">
           <span style="color:var(--cobalt);display:inline-flex">${isLocatingHere ? icon('refresh', 15, 'spin') : icon('myLocation', 15)}</span>
           <span>${isLocatingHere ? 'Localisation…' : 'Autour de moi'}</span>
@@ -323,7 +343,7 @@ export function renderAroundTab() {
           <div style="display:flex;gap:4px" role="group" aria-label="Rayon de recherche">
             ${[5, 10, 15, 25, 40].map((r) => {
               const act = state.settings.nearbyRadiusKm === r;
-              return `<button type="button" class="preset-step ${act ? 'active' : ''}" style="padding:5px 8px" data-radius="${r}" aria-pressed="${act}" aria-label="${r} kilomètres">${r}k</button>`;
+              return `<button type="button" class="preset-step ${act ? 'active' : ''}" style="padding:5px 6px" data-radius="${r}" aria-pressed="${act}" aria-label="${r} kilomètres">${r} km</button>`;
             }).join('')}
           </div>
         </div>
@@ -337,7 +357,7 @@ export function renderAroundTab() {
             <div class="stat-tile-val">${avgP ? Formatters.pricePerLiter(avgP) : '—'}</div>
           </div>
           <div class="stat-tile">
-            <div class="stat-tile-lbl">FRANCE DIRECT</div>
+            <div class="stat-tile-lbl">FRANCE 7J</div>
             <div class="stat-tile-val">${natAvg ? Formatters.pricePerLiter(natAvg) : '—'}</div>
           </div>
         </div>
@@ -356,7 +376,11 @@ export function renderAroundTab() {
         }).join('')}
       </div>
 
-      <div class="chip-row" data-row-key="filters" role="group" aria-label="Filtres de stations">
+      <div class="filter-head">
+        <button type="button" id="allFilters" class="text-btn" aria-expanded="${state.filtersExpanded}">${state.filtersExpanded ? 'Réduire les filtres' : 'Tous les filtres'}</button>
+        ${hasActiveFilters ? '<button type="button" class="text-btn" id="btnResetAroundFilters">Effacer les filtres</button>' : ''}
+      </div>
+      <div class="${state.filtersExpanded ? 'chip-wrap' : 'chip-row'}" data-row-key="filters" role="group" aria-label="Filtres de stations">
         <button type="button" class="chip mint ${state.nearbyOnlyOpenNow ? 'active' : ''}" id="fOpenNow" aria-pressed="${state.nearbyOnlyOpenNow}">${icon('schedule', 15)} <span>Ouvert maintenant</span></button>
         <button type="button" class="chip ${state.nearbyOnly24h ? 'active' : ''}" id="f24h" aria-pressed="${state.nearbyOnly24h}">Automate 24/24</button>
         <button type="button" class="chip ${state.nearbyExcludeHighways ? 'active' : ''}" id="fNoHwy" aria-pressed="${state.nearbyExcludeHighways}">Hors autoroute</button>
@@ -367,7 +391,10 @@ export function renderAroundTab() {
         }).join('')}
       </div>
 
+      ${hasActiveFilters ? `<div class="muted">Actifs · ${[state.nearbyOnlyOpenNow && 'Ouvert', state.nearbyOnly24h && '24/24',
+        state.nearbyExcludeHighways && 'Hors autoroute', state.nearbyFavOnly && 'Favoris', SERVICE_FILTERS.find(sf => sf.id === state.nearbyServiceId)?.label].filter(Boolean).join(' · ')}</div>` : ''}
+      ${exclusionText(state.nearbyExcluded)}
       ${listHtml}
-    `;
+    `);
   });
 }

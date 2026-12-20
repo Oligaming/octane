@@ -205,7 +205,7 @@ export function evaluateOpenStatus(station, parisTime = getParisDayAndMinutes())
     }
     return {
       isOpenFuel: true,
-      isShopOpen: true,
+      isShopOpen,
       state: '24H',
       shortLabel: '24/24',
       detailLabel: detail

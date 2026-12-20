@@ -21,9 +21,9 @@ test('Formatters.splitTotem & savings avoid -0,00 €', () => {
   assert.deepEqual(Formatters.splitTotem(1.789), { major: '1,78', tenth: '9' });
   assert.deepEqual(Formatters.splitTotem(0.849), { major: '0,84', tenth: '9' });
   assert.equal(Formatters.savings(0), '0,00 €');
-  assert.equal(Formatters.savings(-1.2), '0,00 €');
+  assert.equal(Formatters.savings(-1.2), 'Surcoût 1,20 €');
   assert.equal(Formatters.savings(0.002), '0,00 €');
-  assert.equal(Formatters.savings(4.35), '−4,35 €');
+  assert.equal(Formatters.savings(4.35), 'Économie 4,35 €');
 });
 
 test('Formatters.freshnessTier & isFreshEnough handle missing and stale timestamps', () => {

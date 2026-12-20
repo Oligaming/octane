@@ -156,13 +156,21 @@ export function renderLoadingSkeletons(count = 4) {
  * @param {() => void} renderFn
  */
 export function preserveChipRowScroll(container, renderFn) {
-  /** @type {Map<string, number>} */
+  const expanded = !!container.querySelector('.filter-details[open]');
+  const focused = document.activeElement;
+  const restore = focused && container.contains(focused);
   const saved = new Map();
   container.querySelectorAll('.chip-row').forEach((row, idx) => {
     const key = row.getAttribute('data-row-key') || String(idx);
     saved.set(key, /** @type {HTMLElement} */ (row).scrollLeft);
   });
   renderFn();
+  if (expanded) container.querySelector('.filter-details')?.setAttribute('open', '');
+  if (restore && !focused.isConnected) {
+    const data = [...focused.attributes].find(a => a.name.startsWith('data-'));
+    const next = focused.id ? $(focused.id) : data ? container.querySelector(focused.localName + '[' + data.name + '="' + CSS.escape(data.value) + '"]') : null;
+    next?.focus({ preventScroll: true });
+  }
   container.querySelectorAll('.chip-row').forEach((row, idx) => {
     const key = row.getAttribute('data-row-key') || String(idx);
     const val = saved.get(key);
@@ -202,7 +210,7 @@ export function bindDelegatedStationActions(container, handlers) {
     }
 
     // Ne pas ouvrir la fiche si clic sur un autre bouton interne (ex: Carte trajet, Afficher plus)
-    if (target.closest('button')) return;
+    if (target.closest('button:not([data-open-st])')) return;
 
     const card = target.closest('[data-open-st]');
     if (card) {
@@ -210,14 +218,43 @@ export function bindDelegatedStationActions(container, handlers) {
     }
   });
 
-  container.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-    const target = /** @type {HTMLElement | null} */ (e.target);
-    if (!target || target.tagName === 'BUTTON' || target.tagName === 'INPUT') return;
-    const card = target.closest('[data-open-st]');
-    if (card) {
-      e.preventDefault();
-      handlers.onOpenStation(Number(card.getAttribute('data-open-st')));
-    }
+}
+const renderedLists = new WeakMap();
+export const invalidateList = element => renderedLists.delete(element);
+
+// Ne pas perdre le focus et l’état des panneaux lorsque le rendu est identique.
+export function setListContent(element, html) {
+  if (renderedLists.get(element) === html) return;
+  element.innerHTML = html;
+  renderedLists.set(element, html);
+}
+
+export function freshnessNote(entry) {
+  return entry ? Formatters.freshness(entry.ts) : 'Prix indisponible';
+}
+
+export function exclusionText(counts) {
+  const names = { highway: 'autoroute', automate: 'sans automate', closed: 'fermé ou horaire inconnu',
+    price: 'prix indisponible', age: 'prix ancien ou non daté', favorite: 'hors favoris', service: 'service absent',
+    autonomy: 'autonomie', km: 'distance', minutes: 'durée' };
+  const labels = Object.entries(counts).filter(([, n]) => n).map(([k,n]) => names[k] + ' (' + n + ')');
+  const total = Object.values(counts).reduce((a,b) => a+b,0);
+  return labels.length ? '<details class="filter-details"><summary>' + total
+    + (total === 1 ? ' station écartée' : ' stations écartées') + '</summary>' + labels.join(' · ') + '</details>' : '';
+}
+
+export function setupChoiceKeys() {
+  document.addEventListener('keydown', e => {
+    const item = e.target.closest('[role="radio"],[role="tab"]');
+    if (!item || !['ArrowRight','ArrowLeft','ArrowUp','ArrowDown','Home','End'].includes(e.key)) return;
+    const group = item.closest('[role="tablist"],[role="radiogroup"]');
+    if (!group) return;
+    const options = [...group.querySelectorAll('[role="tab"],[role="radio"]')];
+    const delta = ['ArrowLeft','ArrowUp'].includes(e.key) ? -1 : 1;
+    const idx = e.key === 'Home' ? 0 : e.key === 'End' ? options.length - 1
+      : (options.indexOf(item) + options.length + delta) % options.length;
+    e.preventDefault();
+    options[idx].focus();
+    options[idx].click();
   });
 }

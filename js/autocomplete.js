@@ -14,8 +14,7 @@ function ensureOutsideDismissListener() {
   globalOutsideListenerAttached = true;
   document.addEventListener('pointerdown', (e) => {
     const target = /** @type {HTMLElement | null} */ (e.target);
-    if (target && target.closest('.input-wrap')) return;
-    for (const close of activeClosers) close();
+    for (const close of activeClosers) close(target);
   });
 }
 
@@ -62,10 +61,25 @@ export function attachAddressAutocomplete(cfg) {
   const cancelPending = () => {
     reqSeq++;
     clearTimeout(debounceTimer);
+    debounceTimer = null;
     if (abortCtrl) {
       abortCtrl.abort();
       abortCtrl = null;
     }
+  };
+
+  const dismiss = target => {
+    if (target && inputEl.closest('.input-wrap')?.contains(target)) return;
+    cancelPending();
+    closeList();
+  };
+  inputEl.addEventListener('focus', () => {
+    for (const close of activeClosers) close(inputEl);
+  });
+  const message = text => {
+    closeList();
+    listEl.innerHTML = '<div role="status" class="search-message">' + esc(text) + '</div>';
+    listEl.classList.remove('hidden');
   };
 
   const renderList = () => {
@@ -95,6 +109,7 @@ export function attachAddressAutocomplete(cfg) {
 
     if (activeIdx >= 0) {
       inputEl.setAttribute('aria-activedescendant', `${listId}_opt_${activeIdx}`);
+      listEl.children[activeIdx]?.scrollIntoView({ block: 'nearest' });
     } else {
       inputEl.removeAttribute('aria-activedescendant');
     }
@@ -127,6 +142,7 @@ export function attachAddressAutocomplete(cfg) {
     onInputChange(val);
     cancelPending();
 
+    closeList();
     if (val.trim().length < 2) {
       closeList();
       return;
@@ -135,17 +151,22 @@ export function attachAddressAutocomplete(cfg) {
     const mySeq = reqSeq;
     debounceTimer = setTimeout(async () => {
       abortCtrl = new AbortController();
-      const results = await searchAddresses(val, 6, abortCtrl.signal);
-      if (mySeq !== reqSeq) return; // Requête obsolète ignorée (fix B2)
-      items = results;
-      activeIdx = -1;
-      renderList();
+      try {
+        const results = await searchAddresses(val, 6, abortCtrl.signal);
+        if (mySeq !== reqSeq || document.activeElement !== inputEl || inputEl.value !== val) return;
+        items = results;
+        activeIdx = -1;
+        if (items.length) renderList();
+        else message('Aucun lieu trouvé. Précisez la ville ou le code postal.');
+      } catch (error) {
+        if (mySeq === reqSeq && document.activeElement === inputEl) message(error.message);
+      }
     }, 220);
   });
 
   inputEl.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (items.length) {
+      if (items.length || debounceTimer || !listEl.classList.contains('hidden')) {
         e.preventDefault();
         e.stopPropagation();
         cancelPending();
@@ -171,10 +192,12 @@ export function attachAddressAutocomplete(cfg) {
         chooseIndex(activeIdx);
       } else if (items.length === 1) {
         chooseIndex(0);
-      } else {
-        cancelPending();
-        closeList();
-        if (onEnterWithoutSelection) onEnterWithoutSelection();
+      } else if (items.length > 1) {
+        activeIdx = 0;
+        renderList();
+      } else if (onEnterWithoutSelection) {
+        dismiss();
+        onEnterWithoutSelection();
       }
     }
   });
@@ -190,7 +213,11 @@ export function attachAddressAutocomplete(cfg) {
     });
   }
 
-  activeClosers.add(closeList);
+  const wrap = inputEl.closest('.input-wrap');
+  wrap?.addEventListener('focusout', e => {
+    if (e.relatedTarget && !wrap.contains(e.relatedTarget)) dismiss();
+  });
+  activeClosers.add(dismiss);
   syncClearBtn();
 
   return {
@@ -200,10 +227,10 @@ export function attachAddressAutocomplete(cfg) {
       inputEl.value = text;
       syncClearBtn();
     },
-    close: closeList,
+    close: () => dismiss(),
     destroy() {
       cancelPending();
-      activeClosers.delete(closeList);
+      activeClosers.delete(dismiss);
     }
   };
 }
